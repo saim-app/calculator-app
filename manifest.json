@@ -5,9 +5,9 @@
   "name": "CalcSafe by Saim",
   "orientation": "any",
   "scope": "/",
-  "short_name": "CalcSafa",
+  "short_name": "CalcSafe",
   "start_url": "/",
   "theme_color": "#080d1b",
-  "id": "Calcsafa-by-saim",
+  "id": "Calcsafe-by-saim",
   "description": "CalcSafe by Saim is a modern calculator app with scientific tools and a private vault for securely storing personal photos, videos, and files."
 }
