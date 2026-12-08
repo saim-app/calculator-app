@@ -262,6 +262,14 @@
   <button type="button" id="saveSettings">Save Settings</button>
   <button type="button" id="resetSettings">Reset Settings</button>
 </div>
+  <script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/calculator-app/service-worker.js")
+      .catch(error => console.error("Service Worker Error:", error));
+  });
+}
+</script>
   <script src="script.js"></script>
 </body>
 </html>
