@@ -146,11 +146,11 @@ a {
     </p>
 
     <input id="newPin" type="password"
-      inputmode="numeric" maxlength="8"
+      inputmode="numeric" maxlength="6"
       placeholder="Create PIN">
 
     <input id="confirmPin" type="password"
-      inputmode="numeric" maxlength="8"
+      inputmode="numeric" maxlength="6"
       placeholder="Confirm PIN">
 
     <button onclick="createPin()">Create Secret PIN</button>
@@ -241,41 +241,44 @@ a {
 
 </div>
 
-<script>
-let secretPin = "";
 
-function createPin() {
+<script>
+async function createPin() {
   const pin = document.getElementById("newPin").value;
   const confirm = document.getElementById("confirmPin").value;
+  const message = document.getElementById("setupMessage");
 
-  if (!/^[0-9]{4,8}$/.test(pin)) {
-    setupMessage.textContent = "PIN must contain 4 to 8 digits.";
-    return;
+  try {
+    await VaultSecurity.createPin(pin, confirm);
+
+    document.getElementById("setup").classList.add("hidden");
+    document.getElementById("login").classList.remove("hidden");
+
+    document.getElementById("newPin").value = "";
+    document.getElementById("confirmPin").value = "";
+    message.textContent = "";
+  } catch (error) {
+    message.textContent = error.message;
   }
-
-  if (pin !== confirm) {
-    setupMessage.textContent = "PINs do not match.";
-    return;
-  }
-
-  secretPin = pin;
-
-  document.getElementById("setup").classList.add("hidden");
-  document.getElementById("login").classList.remove("hidden");
-  document.getElementById("setupMessage").textContent = "";
 }
 
-function unlockVault() {
-  const entered = document.getElementById("loginPin").value;
+async function unlockVault() {
+  const pin = document.getElementById("loginPin").value;
+  const message = document.getElementById("loginMessage");
 
-  if (entered === secretPin && secretPin !== "") {
-    document.getElementById("login").classList.add("hidden");
-    document.getElementById("privateVault").classList.remove("hidden");
-    document.getElementById("loginMessage").textContent = "";
-    document.getElementById("loginPin").value = "";
-  } else {
-    document.getElementById("loginMessage").textContent =
-      "Incorrect PIN. Try again.";
+  try {
+    const valid = await VaultSecurity.verifyPin(pin);
+
+    if (valid) {
+      document.getElementById("login").classList.add("hidden");
+      document.getElementById("privateVault").classList.remove("hidden");
+      message.textContent = "";
+      document.getElementById("loginPin").value = "";
+    } else {
+      message.textContent = "Incorrect PIN. Try again.";
+    }
+  } catch (error) {
+    message.textContent = error.message;
   }
 }
 
@@ -290,7 +293,7 @@ function showLogin() {
 }
 
 function patternInfo() {
-  alert("Pattern authentication will be implemented in Android.");
+  alert("Secure Pattern authentication will be added in Android.");
 }
 
 function fingerprint() {
@@ -300,11 +303,11 @@ function fingerprint() {
 function previewFiles() {
   const files = document.getElementById("filePicker").files;
   const gallery = document.getElementById("gallery");
-
   gallery.innerHTML = "";
 
   if (!files.length) {
-    galleryMessage.textContent = "Please select files first.";
+    document.getElementById("galleryMessage").textContent =
+      "Please select files first.";
     return;
   }
 
@@ -326,8 +329,8 @@ function previewFiles() {
     gallery.appendChild(element);
   }
 
-  galleryMessage.textContent =
-    "Preview only. Files are not encrypted or saved in a secure Vault.";
+  document.getElementById("galleryMessage").textContent =
+    "Preview only. Files are not yet encrypted or securely stored.";
 }
 
 function lockVault() {
