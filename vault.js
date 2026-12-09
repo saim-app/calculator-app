@@ -67,8 +67,8 @@ const VaultSecurity = (() => {
       throw new Error("Secure browser connection required.");
     }
 
-    if (!/^[0-9]{6,8}$/.test(pin)) {
-      throw new Error("PIN must contain 6 to 8 digits.");
+    if (!/^[0-9]{6}$/.test(pin)) {
+      throw new Error("PIN must contain exactly 6 digits.");
     }
 
     if (pin !== confirmation) {
@@ -93,7 +93,7 @@ const VaultSecurity = (() => {
       throw new Error("Secure browser connection required.");
     }
 
-    if (!/^[0-9]{6,8}$/.test(pin)) {
+    if (!/^[0-9]{6}$/.test(pin)) {
       return false;
     }
 
