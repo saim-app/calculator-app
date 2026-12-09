@@ -299,15 +299,15 @@ function patternInfo() {
 function fingerprint() {
   alert("Fingerprint authentication requires Android biometric integration.");
 }
-
 function previewFiles() {
   const files = document.getElementById("filePicker").files;
   const gallery = document.getElementById("gallery");
+  const message = document.getElementById("galleryMessage");
+
   gallery.innerHTML = "";
 
   if (!files.length) {
-    document.getElementById("galleryMessage").textContent =
-      "Please select files first.";
+    message.textContent = "Please select files first.";
     return;
   }
 
@@ -316,20 +316,40 @@ function previewFiles() {
         !file.type.startsWith("video/")) continue;
 
     const url = URL.createObjectURL(file);
+    const isVideo = file.type.startsWith("video/");
+
     const element = document.createElement(
-      file.type.startsWith("video/") ? "video" : "img"
+      isVideo ? "video" : "img"
     );
 
     element.src = url;
+    element.style.width = "100%";
+    element.style.borderRadius = "10px";
 
-    if (element.tagName === "VIDEO") {
+    if (isVideo) {
       element.controls = true;
+      element.playsInline = true;
+      element.preload = "metadata";
+    } else {
+      element.style.cursor = "zoom-in";
+
+      element.addEventListener("click", async () => {
+        try {
+          if (element.requestFullscreen) {
+            await element.requestFullscreen();
+          } else {
+            window.open(url, "_blank");
+          }
+        } catch (error) {
+          window.open(url, "_blank");
+        }
+      });
     }
 
     gallery.appendChild(element);
   }
 
-  document.getElementById("galleryMessage").textContent =
+  message.textContent =
     "Preview only. Files are not yet encrypted or securely stored.";
 }
 
