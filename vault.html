@@ -346,7 +346,15 @@ function previewFiles() {
       });
     }
 
-    gallery.appendChild(element);
+   
+    if (isVideo) {
+  element.addEventListener("dblclick", async () => {
+    if (element.requestFullscreen) {
+      await element.requestFullscreen();
+    }
+  });
+}
+  gallery.appendChild(element);
   }
 
   message.textContent =
