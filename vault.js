@@ -136,3 +136,17 @@ const VaultSecurity = (() => {
 })();
 
 window.VaultSecurity = VaultSecurity;
+document.addEventListener("DOMContentLoaded", () => {
+  const setup = document.getElementById("setup");
+  const login = document.getElementById("login");
+
+  if (!setup || !login) return;
+
+  if (VaultSecurity.isPinConfigured()) {
+    setup.classList.add("hidden");
+    login.classList.remove("hidden");
+  } else {
+    setup.classList.remove("hidden");
+    login.classList.add("hidden");
+  }
+});
