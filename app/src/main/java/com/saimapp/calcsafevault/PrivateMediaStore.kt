@@ -8,6 +8,7 @@ import android.util.Base64
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 import javax.crypto.Cipher
@@ -57,11 +58,14 @@ internal class PrivateMediaStore(context: Context) {
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             val item = Item(id, name, mime, iv, destination, hash, createdAt)
-            index.save(
-                item.id, item.displayName, item.mimeType,
-                Base64.encodeToString(item.iv, Base64.NO_WRAP),
-                item.encryptedFile.name, item.sha256, item.createdAt
-            )
+            val metadata = JSONObject()
+                .put("displayName", item.displayName)
+                .put("mimeType", item.mimeType)
+                .put("ivBase64", Base64.encodeToString(item.iv, Base64.NO_WRAP))
+                .put("sha256", item.sha256)
+                .toString()
+            val encryptedMetadata = VaultMetadataCrypto.encryptToBase64(metadata)
+            index.save(item.id, encryptedMetadata, item.encryptedFile.name, item.createdAt)
             return item
         } catch (error: Exception) {
             destination.delete()
@@ -69,17 +73,22 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
-    /** Reads the persistent index after app restarts; ignores missing/corrupt file references. */
+    /** Decrypts metadata in memory and ignores missing/corrupt file references. */
     fun listItems(): List<Item> = index.readAll().mapNotNull { record ->
         val encryptedFile = File(root, record.encryptedFileName)
         if (!encryptedFile.isFile) return@mapNotNull null
         try {
+            val metadata = JSONObject(VaultMetadataCrypto.decryptFromBase64(record.metadataBlob))
             Item(
-                record.id, record.displayName, record.mimeType,
-                Base64.decode(record.ivBase64, Base64.NO_WRAP),
-                encryptedFile, record.sha256, record.createdAt
+                record.id,
+                metadata.getString("displayName"),
+                metadata.getString("mimeType"),
+                Base64.decode(metadata.getString("ivBase64"), Base64.NO_WRAP),
+                encryptedFile,
+                metadata.getString("sha256"),
+                record.createdAt
             )
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Exception) {
             null
         }
     }
