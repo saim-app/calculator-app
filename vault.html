@@ -215,6 +215,9 @@ a {
 
       <div id="gallery" class="gallery"></div>
       <p id="galleryMessage" class="small"></p>
+      <button class="secondary" onclick="linkPatternEncryption()">
+        Connect Pattern to Encryption
+      </button>
     </div>
 
     <div class="card">
@@ -285,6 +288,10 @@ async function unlockVault() {
 function showPattern() {
   document.getElementById("login").classList.add("hidden");
   document.getElementById("pattern").classList.remove("hidden");
+}
+
+function linkPatternEncryption() {
+  showPattern();
 }
 
 function showLogin() {
@@ -369,6 +376,6 @@ function lockVault() {
 }
 </script>
 
-<script src="vault.js?v=3"></script>
+<script src="vault.js?v=4"></script>
 </body>
 </html>
