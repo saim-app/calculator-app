@@ -485,7 +485,7 @@ window.VaultSecurity = VaultSecurity;
     message("نقطوں کو انگلی یا ماؤس سے جوڑ کر Pattern بنائیں۔");
   };
 
-  document.addEventListener("DOMContentLoaded", () => {
+  function initializeVaultPage() {
     const setup = document.getElementById("setup");
     const login = document.getElementById("login");
     if (setup && login) {
@@ -499,5 +499,11 @@ window.VaultSecurity = VaultSecurity;
     }
     setupPatternUI();
     watchVaultVisibility();
-  });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initializeVaultPage, { once: true });
+  } else {
+    initializeVaultPage();
+  }
 })();
