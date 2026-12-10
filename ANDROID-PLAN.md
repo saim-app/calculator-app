@@ -39,6 +39,31 @@ This branch is separate from `main` and `vault-development`. The original Calcul
 8. Complete security review and production readiness work before Play Store or AdMob.
 9. After GitHub work is complete, continue to the PWA Builder step in the same conversation, as requested.
 
+
+## Key hierarchy design — must be reviewed before implementation
+
+The current direct-media-key approach is a prototype and must not be expanded into a production PIN/Pattern feature as-is. Replacing or invalidating the current biometric key could make already-imported files unreadable.
+
+Proposed target architecture (design only; not implemented yet):
+
+1. Generate one random 256-bit Vault Master Key (VMK) using Android's secure random generator.
+2. Encrypt each media file with a per-file AES-256-GCM data key or a VMK-derived per-file key, using a unique random 96-bit IV and authenticated metadata.
+3. Store the VMK only as authenticated encrypted wrappers, never as plaintext in preferences, database, logs, or files.
+4. PIN and Pattern are separate unlock methods that derive independent wrapping keys using unique salts and a deliberately expensive password KDF. They wrap the same VMK; neither stores the PIN/Pattern itself.
+5. Biometric unlock uses a separate Android Keystore AES-GCM key configured for per-operation strong-biometric authorization. It wraps the same VMK; the Cipher is passed through BiometricPrompt.CryptoObject.
+6. Add attempt throttling and increasing delays for PIN/Pattern guesses. A local app-only counter is defense-in-depth, not a guarantee against a fully compromised/rooted device.
+7. Define recovery before enabling real imports: changing biometrics, resetting the device lock screen, uninstalling the app, losing the device, or losing the PIN/Pattern must have explicit documented consequences. Do not claim account recovery if no recovery key exists.
+8. Version every wrapped-key record and provide an explicit migration plan before changing existing encrypted media. Never silently replace/delete the current media key.
+9. Keep metadata encryption separate from media-key wrapping; metadata key use is currently not biometric-gated.
+10. Do not release or invite real private media until migration, backup/recovery, build, device testing, and independent security review are complete.
+
+### Platform security references
+
+- Android Keystore supports keys that require user authentication for each cryptographic operation through BiometricPrompt/CryptoObject. Biometric-only keys can be invalidated when new biometrics are enrolled; this behavior and recovery must be deliberately handled.
+- Reference: https://developer.android.com/privacy-and-security/keystore
+- Reference: https://developer.android.com/identity/sign-in/biometric-auth
+
+
 ## Build workflow
 
 The GitHub Actions workflow is manual-only. Do not trigger it or create an APK unless the user explicitly asks.
