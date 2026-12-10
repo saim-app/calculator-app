@@ -320,6 +320,13 @@ window.VaultSecurity = VaultSecurity;
   let unlockedMediaKey = null;
   let unlockedMasterBytes = null;
 
+  function fromHex(hex) {
+    if (typeof hex !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(hex)) {
+      throw new Error("Stored security data is invalid.");
+    }
+    return new Uint8Array(hex.match(/.{2}/g).map(x => parseInt(x, 16)));
+  }
+
   function bytesToBase64(bytes) {
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
