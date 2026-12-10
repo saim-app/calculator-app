@@ -138,6 +138,14 @@ internal class PrivateMediaStore(context: Context) {
         index.updateMetadataBlob(item.id, encodeMetadata(hidden))
     }
 
+    /** Called only after Android confirms the item was restored from Trash. */
+    fun markSourceRestored(item: Item) {
+        require(item.sourceHidden) { "This Vault item is not marked as hidden" }
+        require(!item.sourceMediaUri.isNullOrBlank()) { "No original Gallery item is linked" }
+        val restored = item.copy(sourceHidden = false)
+        index.updateMetadataBlob(item.id, encodeMetadata(restored))
+    }
+
     /**
      * Decrypts into a temporary app-private file, validates the GCM tag and
      * compares the plaintext SHA-256 before making the preview file available.
