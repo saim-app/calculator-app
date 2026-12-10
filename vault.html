@@ -220,9 +220,8 @@ a {
     <div class="card">
       <h2>File Security</h2>
       <p class="small">
-        AES Encryption, protected file storage and
-        secure recovery will be implemented in the
-        Android storage system.
+        Photos and videos are encrypted in this browser prototype.
+        Android Keystore protection and biometric unlock are still pending.
       </p>
     </div>
 
@@ -270,6 +269,7 @@ async function unlockVault() {
     const valid = await VaultSecurity.verifyPin(pin);
 
     if (valid) {
+      await VaultMedia.unlockWithPin(pin);
       document.getElementById("login").classList.add("hidden");
       document.getElementById("privateVault").classList.remove("hidden");
       message.textContent = "";
@@ -362,6 +362,7 @@ function previewFiles() {
 }
 
 function lockVault() {
+  VaultMedia.lock();
   document.getElementById("privateVault").classList.add("hidden");
   document.getElementById("login").classList.remove("hidden");
   document.getElementById("gallery").innerHTML = "";
