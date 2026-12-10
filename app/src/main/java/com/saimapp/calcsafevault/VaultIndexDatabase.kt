@@ -25,7 +25,7 @@ internal class VaultIndexDatabase(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) migratePlainMetadataToEncryptedBlob(db)
-        if (oldVersion < 3) createKeyWrapperTable(db)
+        if (oldVersion < 3) createLegacyKeyWrapperTable(db)
         if (oldVersion < 4) migrateKeyWrapperTable(db)
         if (oldVersion < 5) createAttemptTable(db)
     }
@@ -70,6 +70,18 @@ internal class VaultIndexDatabase(context: Context) :
                 format_version INTEGER NOT NULL,
                 salt_base64 TEXT,
                 kdf_parameters TEXT,
+                wrapped_master_key TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+    }
+
+    /** Recreates the exact v3 schema so the v3-to-v4 migration can read it. */
+    private fun createLegacyKeyWrapperTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS vault_key_wrappers (
+                wrapper_id INTEGER PRIMARY KEY CHECK(wrapper_id = 1),
+                format_version INTEGER NOT NULL,
                 wrapped_master_key TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             )
