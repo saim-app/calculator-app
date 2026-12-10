@@ -1,23 +1,32 @@
 package com.saimapp.calcsafevault
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.VideoView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : FragmentActivity() {
     private lateinit var statusText: TextView
-    private lateinit var savedItemsText: TextView
+    private lateinit var savedItemsLayout: LinearLayout
+    private lateinit var previewImage: ImageView
+    private lateinit var previewVideo: VideoView
     private lateinit var privateMediaStore: PrivateMediaStore
     private var selectedUri: Uri? = null
+    private var pendingPreviewItem: PrivateMediaStore.Item? = null
+    private var previewFile: File? = null
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -35,9 +44,17 @@ class MainActivity : FragmentActivity() {
             textSize = 17f
             setPadding(24, 32, 24, 16)
         }
-        savedItemsText = TextView(this).apply {
-            textSize = 15f
-            setPadding(24, 16, 24, 16)
+        savedItemsLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 12, 16, 12)
+        }
+        previewImage = ImageView(this).apply {
+            adjustViewBounds = true
+            visibility = View.GONE
+            contentDescription = "Verified private image preview"
+        }
+        previewVideo = VideoView(this).apply {
+            visibility = View.GONE
         }
 
         val importButton = Button(this).apply {
@@ -50,7 +67,9 @@ class MainActivity : FragmentActivity() {
             setPadding(20, 20, 20, 20)
             addView(statusText)
             addView(importButton)
-            addView(savedItemsText)
+            addView(savedItemsLayout)
+            addView(previewImage)
+            addView(previewVideo)
         }
         setContentView(layout)
         refreshSavedItems()
@@ -60,29 +79,37 @@ class MainActivity : FragmentActivity() {
         val items = try {
             privateMediaStore.listItems()
         } catch (error: Exception) {
-            savedItemsText.text = "Could not read saved Vault list: ${error.message}"
+            statusText.text = "Could not read saved Vault list: ${error.message}"
             return
         }
 
-        savedItemsText.text = if (items.isEmpty()) {
-            "Saved Vault items\n\nNo saved files yet."
-        } else {
-            buildString {
-                append("Saved Vault items (${items.size})\n\n")
-                items.forEachIndexed { index, item ->
-                    append("${index + 1}. ${item.displayName}\n")
-                    append("Type: ${item.mimeType}\n")
-                    append("Saved: ${DateFormat.getDateTimeInstance().format(Date(item.createdAt))}\n\n")
-                }
-                append("These are encrypted copies. Original files remain in the phone Gallery.")
+        savedItemsLayout.removeAllViews()
+        if (items.isEmpty()) {
+            savedItemsLayout.addView(TextView(this).apply { text = "No saved Vault items yet." })
+            return
+        }
+
+        items.forEachIndexed { index, item ->
+            val details = TextView(this).apply {
+                text = "${index + 1}. ${item.displayName}\n${item.mimeType} • ${DateFormat.getDateTimeInstance().format(Date(item.createdAt))}"
+                textSize = 14f
+                setPadding(8, 12, 8, 4)
             }
+            val previewButton = Button(this).apply {
+                text = "Verify and preview"
+                setOnClickListener {
+                    pendingPreviewItem = item
+                    authenticateForPreview()
+                }
+            }
+            savedItemsLayout.addView(details)
+            savedItemsLayout.addView(previewButton)
         }
     }
 
     private fun authenticateForImport() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
-        val manager = BiometricManager.from(this)
-        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
             statusText.text = "A strong fingerprint/biometric is not available or enrolled. No file was imported."
             selectedUri = null
             return
@@ -117,7 +144,7 @@ class MainActivity : FragmentActivity() {
                     }
                     try {
                         val item = privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
-                        statusText.text = "Encrypted copy and saved record created.\nFile: ${item.displayName}\n\nThe original file was NOT deleted."
+                        statusText.text = "Encrypted copy and protected record saved. Original file was NOT deleted."
                         refreshSavedItems()
                     } catch (error: Exception) {
                         statusText.text = "Import failed. No original file was deleted.\n${error.message}"
@@ -135,5 +162,95 @@ class MainActivity : FragmentActivity() {
             }
         )
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    private fun authenticateForPreview() {
+        val item = pendingPreviewItem ?: return
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            statusText.text = "Strong biometric authentication is unavailable. Preview cancelled."
+            pendingPreviewItem = null
+            return
+        }
+
+        val cipher = try {
+            VaultKeyManager.createDecryptCipher(item.iv)
+        } catch (error: Exception) {
+            statusText.text = "Could not prepare secure preview: ${error.message}"
+            pendingPreviewItem = null
+            return
+        }
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("CalcSafe Vault")
+            .setSubtitle("Authenticate to decrypt and verify this file")
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val selected = pendingPreviewItem
+                    pendingPreviewItem = null
+                    val authorizedCipher = result.cryptoObject?.cipher
+                    if (selected == null || authorizedCipher == null) {
+                        statusText.text = "Authentication completed, but preview was not opened."
+                        return
+                    }
+                    try {
+                        clearPreview()
+                        val file = privateMediaStore.decryptAndVerifyToCache(
+                            selected, cacheDir, authorizedCipher
+                        )
+                        previewFile = file
+                        if (selected.mimeType.startsWith("image/")) {
+                            val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+                                ?: error("The verified image could not be displayed")
+                            previewImage.setImageBitmap(bitmap)
+                            previewImage.visibility = View.VISIBLE
+                            previewVideo.visibility = View.GONE
+                        } else if (selected.mimeType.startsWith("video/")) {
+                            previewImage.visibility = View.GONE
+                            previewVideo.visibility = View.VISIBLE
+                            previewVideo.setVideoPath(file.absolutePath)
+                            previewVideo.setOnPreparedListener { it.start() }
+                        } else {
+                            error("This media type cannot be previewed")
+                        }
+                        statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
+                    } catch (error: Exception) {
+                        clearPreview()
+                        statusText.text = "Preview failed or integrity check did not pass.\n${error.message}"
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    pendingPreviewItem = null
+                    statusText.text = "Preview cancelled: $errString"
+                }
+
+                override fun onAuthenticationFailed() {
+                    statusText.text = "Biometric not recognized. Try again."
+                }
+            }
+        )
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    private fun clearPreview() {
+        try { previewVideo.stopPlayback() } catch (_: Exception) { }
+        previewVideo.visibility = View.GONE
+        previewImage.setImageDrawable(null)
+        previewImage.visibility = View.GONE
+        previewFile?.delete()
+        previewFile = null
+    }
+
+    override fun onStop() {
+        clearPreview()
+        super.onStop()
     }
 }
