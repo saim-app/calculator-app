@@ -143,6 +143,32 @@ internal class VaultIndexDatabase(context: Context) :
         )
     }
 
+    fun saveMasterKeyWrappersAtomically(wrappers: List<StoredMasterKeyWrapper>) {
+        require(wrappers.isNotEmpty()) { "At least one key wrapper is required" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(readMasterKeyWrappers().isEmpty()) {
+                "Master-key wrappers already exist; refusing to overwrite them"
+            }
+            wrappers.forEach { wrapper ->
+                val values = ContentValues().apply {
+                    put("wrapper_id", wrapper.wrapperId)
+                    put("wrapper_type", wrapper.wrapperType)
+                    put("format_version", wrapper.formatVersion)
+                    put("salt_base64", wrapper.saltBase64)
+                    put("kdf_parameters", wrapper.kdfParameters)
+                    put("wrapped_master_key", wrapper.wrappedMasterKey)
+                    put("created_at", System.currentTimeMillis())
+                }
+                db.insertOrThrow("vault_key_wrappers", null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun readMasterKeyWrappers(): List<StoredMasterKeyWrapper> {
         val result = mutableListOf<StoredMasterKeyWrapper>()
         readableDatabase.query(
