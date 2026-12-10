@@ -121,3 +121,21 @@ Testing checklist (must be executed later, not merely documented):
 - Unit tests cover recovery, invalid-code rejection, and uniqueness.
 - This remains a primitive only. There is no screen to display/confirm the code, no database integration for recovery wrapper yet, no key rotation, and no full restore workflow. Do not use it with real data until implemented and tested.
 - A lost recovery code cannot be reconstructed. If all other wrappers are lost or invalidated, encrypted media may become permanently inaccessible. This risk must be explained before setup.
+
+
+## Unlock throttling prototype (not connected to PIN/Pattern screens)
+
+- Database schema version 5 adds persistent per-method failure count and lockout-until timestamp.
+- `VaultUnlockThrottle.kt` applies escalating local delays: after 5 failures 30 seconds; after 8 failures 2 minutes; after 11 failures 10 minutes; after 14 failures 30 minutes.
+- Three unit tests cover the delay thresholds and cap.
+- This is defense-in-depth only. SQLite state can be altered on a compromised/rooted device; it is not tamper-proof and cannot guarantee brute-force prevention.
+- The throttle is not yet called by a PIN or Pattern UI because those screens and unlock flows are not implemented.
+
+## Multi-wrapper setup coordinator prototype (not connected to UI or media encryption)
+
+- `VaultKeySetup.kt` creates a random VMK and builds biometric, PIN, pattern, and recovery wrappers for that same key.
+- It writes all four wrappers in one database transaction and refuses setup if wrapper records already exist.
+- It clears the in-memory VMK and supplied passcode arrays after setup.
+- The returned recovery code must be shown to the user and verified offline before any setup can be considered complete. There is currently no safe recovery-code confirmation screen; therefore this coordinator must not yet be called by the app.
+- This setup still uses the existing biometric-gated media Keystore key as the biometric wrapper. It does not solve biometric-enrollment invalidation or replace the direct media encryption key.
+- None of the new wrappers are used to encrypt/decrypt media yet. Existing Vault media continues to use the original per-operation biometric Keystore key.
