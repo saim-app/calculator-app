@@ -1,27 +1,59 @@
 package com.saimapp.calcsafevault
 
-import android.util.Base64
+import java.security.MessageDigest
 import javax.crypto.Cipher
 
 /**
- * Creates the first set of independent wrappers for one random Vault Master Key.
+ * Two-phase initial wrapper setup.
  *
- * This is setup scaffolding only. It is not called by MainActivity and does
- * not change the current media encryption key. The biometric Cipher must be
- * returned by a successful BiometricPrompt CryptoObject authentication.
+ * Prepare generates the wrappers in memory only. The caller must show the
+ * recovery code and ask the user to re-enter it. Only a matching confirmation
+ * commits the wrappers to SQLite. If the process dies before confirmation,
+ * nothing is persisted and setup can safely be restarted.
  */
 internal object VaultKeySetup {
-    data class SetupResult(
-        val recoveryCode: String,
-        val masterKeyFormatVersion: Int
-    )
+    class PendingSetup internal constructor(
+        val recoveryCodeForOneTimeDisplay: String,
+        private val wrappers: List<StoredMasterKeyWrapper>
+    ) {
+        private var completed = false
 
-    fun createInitialWrappers(
+        @Synchronized
+        fun confirmRecoveryCodeAndSave(
+            confirmation: String,
+            database: VaultIndexDatabase
+        ) {
+            check(!completed) { "This setup session has already been completed" }
+            val expected = recoveryCodeForOneTimeDisplay
+                .filterNot { it == '-' || it.isWhitespace() }
+                .uppercase()
+                .toByteArray(Charsets.US_ASCII)
+            val supplied = confirmation
+                .filterNot { it == '-' || it.isWhitespace() }
+                .uppercase()
+                .toByteArray(Charsets.US_ASCII)
+            check(MessageDigest.isEqual(expected, supplied)) {
+                "Recovery code confirmation does not match"
+            }
+            check(database.readMasterKeyWrappers().isEmpty()) {
+                "A Vault master-key setup already exists; refusing to replace it"
+            }
+            database.saveMasterKeyWrappersAtomically(wrappers)
+            completed = true
+        }
+    }
+
+    /**
+     * The biometric cipher must be returned by a successful BiometricPrompt
+     * authentication. PIN and pattern should be validated by the UI first.
+     * No wrapper is saved to the database until the recovery code is confirmed.
+     */
+    fun prepareInitialWrappers(
         pin: CharArray,
         pattern: CharArray,
         authenticatedBiometricCipher: Cipher,
         database: VaultIndexDatabase
-    ): SetupResult {
+    ): PendingSetup {
         require(pin.isNotEmpty()) { "PIN cannot be empty" }
         require(pattern.isNotEmpty()) { "Pattern cannot be empty" }
         check(database.readMasterKeyWrappers().isEmpty()) {
@@ -73,11 +105,7 @@ internal object VaultKeySetup {
                 )
             )
 
-            database.saveMasterKeyWrappersAtomically(records)
-            return SetupResult(
-                recoveryCode = recovery.recoveryCode,
-                masterKeyFormatVersion = VaultMasterKey.FORMAT_VERSION
-            )
+            return PendingSetup(recovery.recoveryCode, records)
         } finally {
             masterKey.fill(0)
             pin.fill('\u0000')
