@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Stores only an encrypted metadata blob and an opaque encrypted-media filename. */
 internal class VaultIndexDatabase(context: Context) :
-    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 2) {
+    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -19,10 +19,23 @@ internal class VaultIndexDatabase(context: Context) :
                 created_at INTEGER NOT NULL
             )
         """.trimIndent())
+        createKeyWrapperTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) migratePlainMetadataToEncryptedBlob(db)
+        if (oldVersion < 3) createKeyWrapperTable(db)
+    }
+
+    private fun createKeyWrapperTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS vault_key_wrappers (
+                wrapper_id INTEGER PRIMARY KEY CHECK(wrapper_id = 1),
+                format_version INTEGER NOT NULL,
+                wrapped_master_key TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+        """.trimIndent())
     }
 
     private fun migratePlainMetadataToEncryptedBlob(db: SQLiteDatabase) {
@@ -90,6 +103,27 @@ internal class VaultIndexDatabase(context: Context) :
         return records
     }
 
+    fun saveMasterKeyWrapper(formatVersion: Int, wrappedMasterKey: String) {
+        val values = ContentValues().apply {
+            put("wrapper_id", 1)
+            put("format_version", formatVersion)
+            put("wrapped_master_key", wrappedMasterKey)
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertOrThrow("vault_key_wrappers", null, values)
+    }
+
+    fun readMasterKeyWrapper(): StoredMasterKeyWrapper? {
+        readableDatabase.query(
+            "vault_key_wrappers",
+            arrayOf("format_version", "wrapped_master_key"),
+            "wrapper_id = ?", arrayOf("1"), null, null, null
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            return StoredMasterKeyWrapper(cursor.getInt(0), cursor.getString(1))
+        }
+    }
+
     fun updateMetadataBlob(id: String, metadataBlob: String): Int {
         val values = ContentValues().apply { put("metadata_blob", metadataBlob) }
         return writableDatabase.update("vault_media", values, "id = ?", arrayOf(id))
@@ -104,4 +138,9 @@ internal data class StoredVaultRecord(
     val metadataBlob: String,
     val encryptedFileName: String,
     val createdAt: Long
+)
+
+internal data class StoredMasterKeyWrapper(
+    val formatVersion: Int,
+    val wrappedMasterKey: String
 )
