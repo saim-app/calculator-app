@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -13,15 +14,12 @@ import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
 import javax.crypto.CipherOutputStream
 
-/**
- * Encrypted files are stored only in app-internal noBackupFilesDir.
- * The original picked URI is NEVER deleted by this class.
- * BiometricPrompt must authorize each supplied Cipher before use.
- */
+/** Encrypted files live in noBackupFilesDir. This class never deletes the source URI. */
 internal class PrivateMediaStore(context: Context) {
     private val root = File(context.noBackupFilesDir, "private_media").apply {
         if (!exists() && !mkdirs()) error("Cannot create private media directory")
     }
+    private val index = VaultIndexDatabase(context.applicationContext)
 
     data class Item(
         val id: String,
@@ -29,7 +27,8 @@ internal class PrivateMediaStore(context: Context) {
         val mimeType: String,
         val iv: ByteArray,
         val encryptedFile: File,
-        val sha256: String
+        val sha256: String,
+        val createdAt: Long
     )
 
     fun importEncrypted(source: Uri, resolver: ContentResolver, cipher: Cipher): Item {
@@ -39,6 +38,7 @@ internal class PrivateMediaStore(context: Context) {
         val destination = File(root, id + ".bin")
         val digest = MessageDigest.getInstance("SHA-256")
         val iv = cipher.iv ?: error("Keystore did not provide a GCM IV")
+        val createdAt = System.currentTimeMillis()
 
         try {
             val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
@@ -56,10 +56,31 @@ internal class PrivateMediaStore(context: Context) {
                 }
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            return Item(id, name, mime, iv, destination, hash)
+            val item = Item(id, name, mime, iv, destination, hash, createdAt)
+            index.save(
+                item.id, item.displayName, item.mimeType,
+                Base64.encodeToString(item.iv, Base64.NO_WRAP),
+                item.encryptedFile.name, item.sha256, item.createdAt
+            )
+            return item
         } catch (error: Exception) {
             destination.delete()
             throw error
+        }
+    }
+
+    /** Reads the persistent index after app restarts; ignores missing/corrupt file references. */
+    fun listItems(): List<Item> = index.readAll().mapNotNull { record ->
+        val encryptedFile = File(root, record.encryptedFileName)
+        if (!encryptedFile.isFile) return@mapNotNull null
+        try {
+            Item(
+                record.id, record.displayName, record.mimeType,
+                Base64.decode(record.ivBase64, Base64.NO_WRAP),
+                encryptedFile, record.sha256, record.createdAt
+            )
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 
@@ -78,13 +99,17 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
-    fun deleteEncryptedItem(item: Item): Boolean = item.encryptedFile.delete()
+    fun deleteEncryptedItem(item: Item): Boolean {
+        if (!item.encryptedFile.delete()) return false
+        index.remove(item.id)
+        return true
+    }
 
     private fun queryDisplayName(uri: Uri, resolver: ContentResolver): String {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) return cursor.getString(index) ?: "private-file"
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0) return cursor.getString(column) ?: "private-file"
             }
         }
         return "private-file"
