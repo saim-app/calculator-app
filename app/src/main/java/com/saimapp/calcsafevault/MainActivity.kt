@@ -1,87 +1,99 @@
 package com.saimapp.calcsafevault
 
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 
 class MainActivity : FragmentActivity() {
     private lateinit var statusText: TextView
+    private lateinit var privateMediaStore: PrivateMediaStore
+    private var selectedUri: Uri? = null
+
+    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            selectedUri = uri
+            authenticateForImport()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        privateMediaStore = PrivateMediaStore(this)
 
         statusText = TextView(this).apply {
-            text = "Android security foundation\n\nThis is a development test. Your existing browser Vault is unchanged."
-            textSize = 18f
-            setPadding(32, 40, 32, 24)
+            text = "CalcSafe Vault — Android development\n\nChoose a photo or video to create an encrypted copy in app-private storage. The original file will not be deleted."
+            textSize = 17f
+            setPadding(24, 32, 24, 24)
         }
 
-        val testButton = Button(this).apply {
-            text = "Test fingerprint / biometrics"
-            setOnClickListener { startBiometricKeyTest() }
+        val importButton = Button(this).apply {
+            text = "Choose photo or video"
+            setOnClickListener { openFile.launch(arrayOf("image/*", "video/*")) }
         }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            setPadding(20, 20, 20, 20)
             addView(statusText)
-            addView(testButton)
+            addView(importButton)
         }
-
         setContentView(layout)
     }
 
-    private fun startBiometricKeyTest() {
+    private fun authenticateForImport() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
-        val biometricManager = BiometricManager.from(this)
-
-        if (biometricManager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            statusText.text = "A strong biometric sensor is not enrolled or available on this device."
+        val manager = BiometricManager.from(this)
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            statusText.text = "A strong fingerprint/biometric is not available or enrolled. No file was imported."
+            selectedUri = null
             return
         }
 
         val cipher = try {
-            VaultKeyManager.createCipherForBiometric()
+            VaultKeyManager.createEncryptCipher()
         } catch (error: Exception) {
-            statusText.text = "Could not prepare the Android Keystore test: ${error.message}"
+            statusText.text = "Could not prepare secure storage: ${error.message}"
+            selectedUri = null
             return
         }
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("CalcSafe Vault")
-            .setSubtitle("Authenticate to use the protected test key")
+            .setSubtitle("Confirm to encrypt a private copy")
             .setNegativeButtonText("Cancel")
             .setAllowedAuthenticators(authenticators)
             .build()
 
-        val executor = ContextCompat.getMainExecutor(this)
         val prompt = BiometricPrompt(
             this,
-            executor,
+            ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val authenticatedCipher = result.cryptoObject?.cipher
-                    statusText.text = try {
-                        val proof = authenticatedCipher?.doFinal(
-                            "CalcSafe Keystore test".toByteArray(Charsets.UTF_8)
-                        )
-                        if (proof != null) {
-                            "Biometric authentication and Android Keystore test succeeded.\n\nNo gallery files are connected yet."
-                        } else {
-                            "Authentication succeeded, but the protected test operation did not complete."
-                        }
+                    val uri = selectedUri
+                    selectedUri = null
+                    val authorizedCipher = result.cryptoObject?.cipher
+                    if (uri == null || authorizedCipher == null) {
+                        statusText.text = "Authentication completed, but no file was imported."
+                        return
+                    }
+                    try {
+                        val item = privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
+                        statusText.text = "Encrypted copy saved in private app storage.\n\nFile: ${item.displayName}\nType: ${item.mimeType}\nSHA-256 of source: ${item.sha256}\n\nThe original file was NOT deleted. Gallery hiding and restore are not connected yet."
                     } catch (error: Exception) {
-                        "Protected test operation failed: ${error.message}"
+                        statusText.text = "Import failed. No original file was deleted.\n${error.message}"
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    statusText.text = "Biometric test cancelled or unavailable: $errString"
+                    selectedUri = null
+                    statusText.text = "Import cancelled: $errString"
                 }
 
                 override fun onAuthenticationFailed() {
@@ -89,7 +101,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
         )
-
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 }
