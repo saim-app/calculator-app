@@ -310,6 +310,176 @@ window.VaultSecurity = VaultSecurity;
     paintDots();
   };
 
+
+  // Persistent browser media storage (IndexedDB). This is persistence, NOT encryption.
+  const MEDIA_DB_NAME = "calcsafe-vault-media";
+  const MEDIA_STORE_NAME = "media";
+  let mediaDbPromise = null;
+  const activeObjectUrls = new Set();
+
+  function openMediaDb() {
+    if (!("indexedDB" in window)) {
+      return Promise.reject(new Error("اس براؤزر میں مستقل فائل اسٹوریج دستیاب نہیں۔"));
+    }
+    if (mediaDbPromise) return mediaDbPromise;
+    mediaDbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(MEDIA_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+          const store = db.createObjectStore(MEDIA_STORE_NAME, { keyPath: "id", autoIncrement: true });
+          store.createIndex("addedAt", "addedAt", { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => {
+        mediaDbPromise = null;
+        reject(new Error("فائل اسٹوریج نہیں کھل سکا۔"));
+      };
+      request.onblocked = () => {
+        mediaDbPromise = null;
+        reject(new Error("فائل اسٹوریج مصروف ہے۔ صفحہ دوبارہ کھولیں۔"));
+      };
+    });
+    return mediaDbPromise;
+  }
+
+  async function saveMediaFiles(files) {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+      const store = tx.objectStore(MEDIA_STORE_NAME);
+      for (const file of files) {
+        if (file && (file.type.startsWith("image/") || file.type.startsWith("video/"))) {
+          store.add({ name: file.name, type: file.type, size: file.size, blob: file, addedAt: Date.now() });
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(new Error("منتخب فائلیں محفوظ نہیں ہو سکیں۔"));
+      tx.onabort = () => reject(new Error("فائل محفوظ کرنے کا عمل منسوخ ہوگیا۔"));
+    });
+  }
+
+  async function getSavedMedia() {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, "readonly");
+      const request = tx.objectStore(MEDIA_STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(new Error("محفوظ فائلیں نہیں پڑھی جا سکیں۔"));
+    });
+  }
+
+  async function deleteSavedMedia(id) {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+      tx.objectStore(MEDIA_STORE_NAME).delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(new Error("فائل حذف نہیں ہو سکی۔"));
+    });
+  }
+
+  function clearMediaPreviews() {
+    for (const url of activeObjectUrls) URL.revokeObjectURL(url);
+    activeObjectUrls.clear();
+    const gallery = document.getElementById("gallery");
+    if (gallery) gallery.innerHTML = "";
+  }
+
+  async function renderSavedMedia() {
+    const gallery = document.getElementById("gallery");
+    const messageEl = document.getElementById("galleryMessage");
+    if (!gallery) return;
+    clearMediaPreviews();
+    try {
+      const items = await getSavedMedia();
+      if (!items.length) {
+        if (messageEl) messageEl.textContent = "ابھی کوئی فائل محفوظ نہیں۔";
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.style.minWidth = "0";
+        const url = URL.createObjectURL(item.blob);
+        activeObjectUrls.add(url);
+        const media = document.createElement(item.type.startsWith("video/") ? "video" : "img");
+        media.src = url;
+        media.style.width = "100%";
+        media.style.borderRadius = "10px";
+        if (media.tagName === "VIDEO") {
+          media.controls = true;
+          media.playsInline = true;
+          media.preload = "metadata";
+        } else {
+          media.alt = item.name || "Saved photo";
+          media.style.cursor = "zoom-in";
+          media.addEventListener("click", async () => {
+            try {
+              if (media.requestFullscreen) await media.requestFullscreen();
+              else window.open(url, "_blank");
+            } catch (_) {
+              window.open(url, "_blank");
+            }
+          });
+        }
+        const name = document.createElement("p");
+        name.className = "small";
+        name.textContent = item.name || "File";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "secondary";
+        remove.textContent = "حذف کریں";
+        remove.addEventListener("click", async () => {
+          if (!window.confirm("کیا آپ یہ فائل حذف کرنا چاہتے ہیں؟")) return;
+          try {
+            await deleteSavedMedia(item.id);
+            await renderSavedMedia();
+          } catch (error) {
+            if (messageEl) messageEl.textContent = error.message;
+          }
+        });
+        card.append(media, name, remove);
+        gallery.appendChild(card);
+      }
+      if (messageEl) {
+        messageEl.textContent = "فائلیں اس براؤزر میں محفوظ ہیں؛ یہ ابھی Encryption نہیں ہے۔";
+      }
+    } catch (error) {
+      if (messageEl) messageEl.textContent = error.message || "فائلیں لوڈ نہیں ہو سکیں۔";
+    }
+  }
+
+  // Replace the temporary preview-only handler with IndexedDB persistence.
+  window.previewFiles = async function () {
+    const picker = document.getElementById("filePicker");
+    const messageEl = document.getElementById("galleryMessage");
+    const files = picker ? Array.from(picker.files || []) : [];
+    if (!files.length) {
+      if (messageEl) messageEl.textContent = "پہلے فائل منتخب کریں۔";
+      return;
+    }
+    try {
+      if (messageEl) messageEl.textContent = "فائلیں محفوظ ہو رہی ہیں...";
+      await saveMediaFiles(files);
+      if (picker) picker.value = "";
+      await renderSavedMedia();
+    } catch (error) {
+      if (messageEl) messageEl.textContent = error.message || "فائلیں محفوظ نہیں ہو سکیں۔";
+    }
+  };
+
+  // Load saved media whenever the private gallery becomes visible.
+  function watchVaultVisibility() {
+    const vault = document.getElementById("privateVault");
+    if (!vault) return;
+    const observer = new MutationObserver(() => {
+      if (!vault.classList.contains("hidden")) renderSavedMedia();
+      else clearMediaPreviews();
+    });
+    observer.observe(vault, { attributes: true, attributeFilter: ["class"] });
+  }
+
   // Replaces the old demonstration alert; actual pattern handling is above.
   window.patternInfo = function () {
     message("نقطوں کو انگلی یا ماؤس سے جوڑ کر Pattern بنائیں۔");
