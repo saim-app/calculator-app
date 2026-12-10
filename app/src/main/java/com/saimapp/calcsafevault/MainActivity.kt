@@ -10,9 +10,12 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import java.text.DateFormat
+import java.util.Date
 
 class MainActivity : FragmentActivity() {
     private lateinit var statusText: TextView
+    private lateinit var savedItemsText: TextView
     private lateinit var privateMediaStore: PrivateMediaStore
     private var selectedUri: Uri? = null
 
@@ -28,9 +31,13 @@ class MainActivity : FragmentActivity() {
         privateMediaStore = PrivateMediaStore(this)
 
         statusText = TextView(this).apply {
-            text = "CalcSafe Vault — Android development\n\nChoose a photo or video to create an encrypted copy in app-private storage. The original file will not be deleted."
+            text = "CalcSafe Vault — Android development\n\nChoose a photo or video to save an encrypted copy. The original file will NOT be deleted."
             textSize = 17f
-            setPadding(24, 32, 24, 24)
+            setPadding(24, 32, 24, 16)
+        }
+        savedItemsText = TextView(this).apply {
+            textSize = 15f
+            setPadding(24, 16, 24, 16)
         }
 
         val importButton = Button(this).apply {
@@ -43,8 +50,33 @@ class MainActivity : FragmentActivity() {
             setPadding(20, 20, 20, 20)
             addView(statusText)
             addView(importButton)
+            addView(savedItemsText)
         }
         setContentView(layout)
+        refreshSavedItems()
+    }
+
+    private fun refreshSavedItems() {
+        val items = try {
+            privateMediaStore.listItems()
+        } catch (error: Exception) {
+            savedItemsText.text = "Could not read saved Vault list: ${error.message}"
+            return
+        }
+
+        savedItemsText.text = if (items.isEmpty()) {
+            "Saved Vault items\n\nNo saved files yet."
+        } else {
+            buildString {
+                append("Saved Vault items (${items.size})\n\n")
+                items.forEachIndexed { index, item ->
+                    append("${index + 1}. ${item.displayName}\n")
+                    append("Type: ${item.mimeType}\n")
+                    append("Saved: ${DateFormat.getDateTimeInstance().format(Date(item.createdAt))}\n\n")
+                }
+                append("These are encrypted copies. Original files remain in the phone Gallery.")
+            }
+        }
     }
 
     private fun authenticateForImport() {
@@ -85,7 +117,8 @@ class MainActivity : FragmentActivity() {
                     }
                     try {
                         val item = privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
-                        statusText.text = "Encrypted copy saved in private app storage.\n\nFile: ${item.displayName}\nType: ${item.mimeType}\nSHA-256 of source: ${item.sha256}\n\nThe original file was NOT deleted. Gallery hiding and restore are not connected yet."
+                        statusText.text = "Encrypted copy and saved record created.\nFile: ${item.displayName}\n\nThe original file was NOT deleted."
+                        refreshSavedItems()
                     } catch (error: Exception) {
                         statusText.text = "Import failed. No original file was deleted.\n${error.message}"
                     }
