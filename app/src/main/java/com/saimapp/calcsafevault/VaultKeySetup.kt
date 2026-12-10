@@ -44,8 +44,11 @@ internal object VaultKeySetup {
     }
 
     /**
-     * The biometric cipher must be returned by a successful BiometricPrompt
-     * authentication. PIN and pattern should be validated by the UI first.
+     * The biometric cipher must come from
+     * VaultBiometricKeyManager.createWrapCipher() and be returned by a
+     * successful BiometricPrompt CryptoObject authentication. It must NOT
+     * use the legacy media encryption key. PIN and pattern should be
+     * validated by the UI first.
      * No wrapper is saved to the database until the recovery code is confirmed.
      */
     fun prepareInitialWrappers(
