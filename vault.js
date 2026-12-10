@@ -204,6 +204,7 @@ window.VaultSecurity = VaultSecurity;
         }
 
         if (await VaultSecurity.verifyPattern(attempt)) {
+          await VaultMedia.unlockWithPattern(attempt);
           message("");
           showVault();
         } else {
@@ -311,7 +312,174 @@ window.VaultSecurity = VaultSecurity;
   };
 
 
-  // Persistent browser media storage (IndexedDB). This is persistence, NOT encryption.
+  // AES-GCM media encryption. The master key is wrapped separately by PIN and Pattern.
+  const MEDIA_KEY_WRAPPER_PIN = "calcsafe_media_key_pin";
+  const MEDIA_KEY_WRAPPER_PATTERN = "calcsafe_media_key_pattern";
+  let unlockedMediaKey = null;
+  let unlockedMasterBytes = null;
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  }
+
+  function base64ToBytes(value) {
+    const binary = atob(value);
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+  }
+
+  async function deriveMediaWrappingKey(secret, saltHex) {
+    if (!globalThis.crypto || !crypto.subtle) {
+      throw new Error("محفوظ Encryption کے لیے Secure HTTPS ضروری ہے۔");
+    }
+    const material = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey({
+      name: "PBKDF2",
+      salt: fromHex(saltHex),
+      iterations: 310000,
+      hash: "SHA-256"
+    }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+
+  async function wrapMediaMasterKey(secret, saltStorageKey, wrapperStorageKey) {
+    if (!unlockedMasterBytes) throw new Error("پہلے PIN سے Vault کھولیں۔");
+    const saltHex = localStorage.getItem(saltStorageKey);
+    if (!saltHex) throw new Error("اس لاک کی معلومات موجود نہیں۔");
+    const wrappingKey = await deriveMediaWrappingKey(secret, saltHex);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      wrappingKey,
+      unlockedMasterBytes
+    );
+    localStorage.setItem(wrapperStorageKey, JSON.stringify({
+      iv: bytesToBase64(iv),
+      data: bytesToBase64(new Uint8Array(encrypted))
+    }));
+  }
+
+  async function unwrapMediaMasterKey(secret, saltStorageKey, wrapperStorageKey) {
+    const saltHex = localStorage.getItem(saltStorageKey);
+    const saved = localStorage.getItem(wrapperStorageKey);
+    if (!saltHex || !saved) return false;
+    try {
+      const wrapper = JSON.parse(saved);
+      const wrappingKey = await deriveMediaWrappingKey(secret, saltHex);
+      const raw = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: base64ToBytes(wrapper.iv) },
+        wrappingKey,
+        base64ToBytes(wrapper.data)
+      );
+      unlockedMasterBytes = new Uint8Array(raw);
+      unlockedMediaKey = await crypto.subtle.importKey(
+        "raw", unlockedMasterBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]
+      );
+      return true;
+    } catch (_) {
+      unlockedMasterBytes = null;
+      unlockedMediaKey = null;
+      throw new Error("Encryption key نہیں کھلی۔ پہلے PIN سے کوشش کریں۔");
+    }
+  }
+
+  async function encryptMediaBlob(blob) {
+    if (!unlockedMediaKey) throw new Error("پہلے PIN یا Pattern سے Vault کھولیں۔");
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const clearBytes = await blob.arrayBuffer();
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv }, unlockedMediaKey, clearBytes
+    );
+    return {
+      blob: new Blob([encrypted], { type: "application/octet-stream" }),
+      iv: bytesToBase64(iv),
+      encrypted: true
+    };
+  }
+
+  async function decryptMediaBlob(item) {
+    if (!item.encrypted) return item.blob; // one-time migration for old prototype files
+    if (!unlockedMediaKey) throw new Error("پہلے PIN یا Pattern سے Vault کھولیں۔");
+    try {
+      const clear = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: base64ToBytes(item.iv) },
+        unlockedMediaKey,
+        await item.blob.arrayBuffer()
+      );
+      return new Blob([clear], { type: item.type || "application/octet-stream" });
+    } catch (_) {
+      throw new Error("فائل کی Encryption key درست نہیں؛ فائل نہیں کھل سکی۔");
+    }
+  }
+
+  async function migrateOldMediaToEncryption() {
+    const db = await openMediaDb();
+    const items = await new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, "readonly");
+      const req = tx.objectStore(MEDIA_STORE_NAME).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(new Error("پرانے میڈیا کی فہرست نہیں پڑھی جا سکی۔"));
+    });
+    for (const item of items) {
+      if (item.encrypted) continue;
+      const secured = await encryptMediaBlob(item.blob);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+        tx.objectStore(MEDIA_STORE_NAME).put({
+          ...item,
+          blob: secured.blob,
+          iv: secured.iv,
+          encrypted: true
+        });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(new Error("پرانا میڈیا Encrypt نہیں ہو سکا۔"));
+      });
+    }
+  }
+
+  async function unlockMediaWithPin(pin) {
+    if (localStorage.getItem(MEDIA_KEY_WRAPPER_PIN)) {
+      await unwrapMediaMasterKey(pin, "calcsafe_vault_salt", MEDIA_KEY_WRAPPER_PIN);
+    } else if (localStorage.getItem(MEDIA_KEY_WRAPPER_PATTERN) && unlockedMasterBytes) {
+      await wrapMediaMasterKey(pin, "calcsafe_vault_salt", MEDIA_KEY_WRAPPER_PIN);
+    } else if (!localStorage.getItem(MEDIA_KEY_WRAPPER_PATTERN)) {
+      unlockedMasterBytes = crypto.getRandomValues(new Uint8Array(32));
+      unlockedMediaKey = await crypto.subtle.importKey(
+        "raw", unlockedMasterBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]
+      );
+      await wrapMediaMasterKey(pin, "calcsafe_vault_salt", MEDIA_KEY_WRAPPER_PIN);
+      await migrateOldMediaToEncryption();
+    } else {
+      throw new Error("پہلے محفوظ Pattern سے ایک بار کھولیں، یا Pattern دوبارہ سیٹ کریں۔");
+    }
+  }
+
+  async function unlockMediaWithPattern(pattern) {
+    const secret = pattern.join("-");
+    if (localStorage.getItem(MEDIA_KEY_WRAPPER_PATTERN)) {
+      await unwrapMediaMasterKey(secret, "calcsafe_vault_pattern_salt", MEDIA_KEY_WRAPPER_PATTERN);
+    } else if (unlockedMasterBytes) {
+      await wrapMediaMasterKey(secret, "calcsafe_vault_pattern_salt", MEDIA_KEY_WRAPPER_PATTERN);
+    } else {
+      throw new Error("Pattern کی پہلی بار ترتیب کے لیے پہلے PIN سے Vault کھولیں۔");
+    }
+  }
+
+  function lockMedia() {
+    unlockedMediaKey = null;
+    if (unlockedMasterBytes) unlockedMasterBytes.fill(0);
+    unlockedMasterBytes = null;
+  }
+
+  window.VaultMedia = Object.freeze({
+    unlockWithPin: unlockMediaWithPin,
+    unlockWithPattern: unlockMediaWithPattern,
+    lock: lockMedia
+  });
+
+  // Persistent browser media storage (IndexedDB). Media records are AES-GCM encrypted.
   const MEDIA_DB_NAME = "calcsafe-vault-media";
   const MEDIA_STORE_NAME = "media";
   let mediaDbPromise = null;
@@ -345,16 +513,22 @@ window.VaultSecurity = VaultSecurity;
   }
 
   async function saveMediaFiles(files) {
+    if (!unlockedMediaKey) throw new Error("پہلے PIN یا Pattern سے Vault کھولیں۔");
     const db = await openMediaDb();
+    const records = [];
+    for (const file of files) {
+      if (!file || (!file.type.startsWith("image/") && !file.type.startsWith("video/"))) continue;
+      const secured = await encryptMediaBlob(file);
+      records.push({
+        name: file.name, type: file.type, size: file.size,
+        blob: secured.blob, iv: secured.iv, encrypted: true, addedAt: Date.now()
+      });
+    }
     return new Promise((resolve, reject) => {
       const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
       const store = tx.objectStore(MEDIA_STORE_NAME);
-      for (const file of files) {
-        if (file && (file.type.startsWith("image/") || file.type.startsWith("video/"))) {
-          store.add({ name: file.name, type: file.type, size: file.size, blob: file, addedAt: Date.now() });
-        }
-      }
-      tx.oncomplete = () => resolve();
+      for (const record of records) store.add(record);
+      tx.oncomplete = resolve;
       tx.onerror = () => reject(new Error("منتخب فائلیں محفوظ نہیں ہو سکیں۔"));
       tx.onabort = () => reject(new Error("فائل محفوظ کرنے کا عمل منسوخ ہوگیا۔"));
     });
@@ -401,7 +575,8 @@ window.VaultSecurity = VaultSecurity;
       for (const item of items) {
         const card = document.createElement("div");
         card.style.minWidth = "0";
-        const url = URL.createObjectURL(item.blob);
+        const clearBlob = await decryptMediaBlob(item);
+        const url = URL.createObjectURL(clearBlob);
         activeObjectUrls.add(url);
         const media = document.createElement(item.type.startsWith("video/") ? "video" : "img");
         media.src = url;
@@ -443,7 +618,7 @@ window.VaultSecurity = VaultSecurity;
         gallery.appendChild(card);
       }
       if (messageEl) {
-        messageEl.textContent = "فائلیں اس براؤزر میں محفوظ ہیں؛ یہ ابھی Encryption نہیں ہے۔";
+        messageEl.textContent = "فائلیں AES-GCM Encryption کے ساتھ اس براؤزر میں محفوظ ہیں۔";
       }
     } catch (error) {
       if (messageEl) messageEl.textContent = error.message || "فائلیں لوڈ نہیں ہو سکیں۔";
