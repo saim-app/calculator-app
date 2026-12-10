@@ -131,7 +131,8 @@ internal class PrivateMediaStore(context: Context) {
     fun markSourceHidden(item: Item) {
         require(item.integrityVerified) { "The encrypted copy has not passed integrity verification" }
         require(!item.sourceMediaUri.isNullOrBlank()) { "No supported Gallery media item is linked" }
-        val hidden = item.copy(sourceMediaUri = null, sourceHidden = true)
+        // Keep the MediaStore URI encrypted in metadata so a later Unhide can restore it.
+        val hidden = item.copy(sourceHidden = true)
         index.updateMetadataBlob(item.id, encodeMetadata(hidden))
     }
 
