@@ -102,7 +102,9 @@ internal class PrivateMediaStore(context: Context) {
             encryptedFile,
             metadata.getString("sha256"),
             createdAt,
-            metadata.optString("sourceMediaUri").takeIf { it.isNotBlank() },
+            metadata.opt("sourceMediaUri")?.let { value ->
+                if (value == JSONObject.NULL) null else value.toString().takeIf { it.isNotBlank() }
+            },
             metadata.optBoolean("integrityVerified", false),
             metadata.optBoolean("sourceHidden", false)
         )
