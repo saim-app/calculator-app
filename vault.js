@@ -111,6 +111,9 @@ window.VaultSecurity = VaultSecurity;
   let firstPattern = null;
   let status = null;
   let dots = [];
+  let svg = null;
+  let line = null;
+  let lastPointer = null;
 
   function message(text) {
     if (status) status.textContent = text;
@@ -127,11 +130,28 @@ window.VaultSecurity = VaultSecurity;
     paintDots();
   }
 
+  function dotCenter(dot) {
+    const gridRect = document.querySelector("#pattern .grid").getBoundingClientRect();
+    const rect = dot.getBoundingClientRect();
+    return {
+      x: rect.left + rect.width / 2 - gridRect.left,
+      y: rect.top + rect.height / 2 - gridRect.top
+    };
+  }
+
+  function paintLines() {
+    if (!line || !svg) return;
+    const points = selected.map(index => dotCenter(dots[index]));
+    if (drawing && lastPointer) points.push(lastPointer);
+    line.setAttribute("points", points.map(point => point.x + "," + point.y).join(" "));
+  }
+
   function paintDots() {
     dots.forEach((dot, index) => {
       dot.style.background = selected.includes(index) ? "#42d6bd" : "#244b70";
       dot.style.transform = selected.includes(index) ? "scale(1.08)" : "scale(1)";
     });
+    paintLines();
   }
 
   function addDot(dot) {
@@ -145,6 +165,7 @@ window.VaultSecurity = VaultSecurity;
   function finishPattern() {
     if (!drawing) return;
     drawing = false;
+    lastPointer = null;
     if (selected.length < 4) {
       message("کم از کم 4 مختلف نقطے منتخب کریں۔");
       selected = [];
@@ -201,8 +222,30 @@ window.VaultSecurity = VaultSecurity;
       grid.insertAdjacentElement("afterend", status);
     }
 
+    grid.style.position = "relative";
+    svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.position = "absolute";
+    svg.style.inset = "0";
+    svg.style.width = "100%";
+    svg.style.height = "100%";
+    svg.style.overflow = "visible";
+    svg.style.pointerEvents = "none";
+    svg.style.zIndex = "0";
+    line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "#42d6bd");
+    line.setAttribute("stroke-width", "5");
+    line.setAttribute("stroke-linecap", "round");
+    line.setAttribute("stroke-linejoin", "round");
+    line.setAttribute("opacity", "0.95");
+    svg.appendChild(line);
+    grid.prepend(svg);
+
     dots = Array.from(grid.querySelectorAll(".dot"));
     dots.forEach(dot => {
+      dot.style.position = "relative";
+      dot.style.zIndex = "1";
       dot.removeAttribute("onclick");
       dot.style.touchAction = "none";
       dot.addEventListener("pointerdown", event => {
@@ -210,11 +253,19 @@ window.VaultSecurity = VaultSecurity;
         if (drawing) return;
         drawing = true;
         selected = [];
+        lastPointer = null;
         addDot(dot);
       });
       dot.addEventListener("pointerenter", event => {
         if (drawing && (event.buttons === 1 || event.pointerType === "touch")) addDot(dot);
       });
+    });
+
+    grid.addEventListener("pointermove", event => {
+      if (!drawing) return;
+      const rect = grid.getBoundingClientRect();
+      lastPointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      paintLines();
     });
 
     document.addEventListener("pointerup", finishPattern);
