@@ -1,5 +1,6 @@
 package com.saimapp.calcsafevault
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
@@ -7,6 +8,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +29,7 @@ class MainActivity : FragmentActivity() {
     private var selectedUri: Uri? = null
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
     private var previewFile: File? = null
+    private var previewBitmap: Bitmap? = null
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -38,6 +41,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         privateMediaStore = PrivateMediaStore(this)
+        removeStalePlaintextPreviews()
 
         statusText = TextView(this).apply {
             text = "CalcSafe Vault — Android development\n\nChoose a photo or video to save an encrypted copy. The original file will NOT be deleted."
@@ -62,7 +66,7 @@ class MainActivity : FragmentActivity() {
             setOnClickListener { openFile.launch(arrayOf("image/*", "video/*")) }
         }
 
-        val layout = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
             addView(statusText)
@@ -71,8 +75,26 @@ class MainActivity : FragmentActivity() {
             addView(previewImage)
             addView(previewVideo)
         }
-        setContentView(layout)
+        val scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        setContentView(scrollView)
         refreshSavedItems()
+    }
+
+    /**
+     * A crash or forced shutdown can leave decrypted preview bytes behind.
+     * Remove only files created by this app's temporary preview routine.
+     */
+    private fun removeStalePlaintextPreviews() {
+        cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("vault-preview-") &&
+                (file.name.endsWith(".partial") || !file.name.endsWith(".bin"))
+            ) {
+                try { file.delete() } catch (_: Exception) { }
+            }
+        }
     }
 
     private fun refreshSavedItems() {
@@ -143,7 +165,7 @@ class MainActivity : FragmentActivity() {
                         return
                     }
                     try {
-                        val item = privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
+                        privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
                         statusText.text = "Encrypted copy and protected record saved. Original file was NOT deleted."
                         refreshSavedItems()
                     } catch (error: Exception) {
@@ -209,6 +231,7 @@ class MainActivity : FragmentActivity() {
                         if (selected.mimeType.startsWith("image/")) {
                             val bitmap = BitmapFactory.decodeFile(file.absolutePath)
                                 ?: error("The verified image could not be displayed")
+                            previewBitmap = bitmap
                             previewImage.setImageBitmap(bitmap)
                             previewImage.visibility = View.VISIBLE
                             previewVideo.visibility = View.GONE
@@ -245,6 +268,10 @@ class MainActivity : FragmentActivity() {
         previewVideo.visibility = View.GONE
         previewImage.setImageDrawable(null)
         previewImage.visibility = View.GONE
+        previewBitmap?.let { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        previewBitmap = null
         previewFile?.delete()
         previewFile = null
     }
