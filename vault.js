@@ -141,6 +141,13 @@ window.VaultSecurity = VaultSecurity;
 
   function paintLines() {
     if (!line || !svg) return;
+    const grid = document.querySelector("#pattern .grid");
+    if (!grid) return;
+    const rect = grid.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    // The pattern panel starts hidden, so its first measured size may be zero.
+    // Refresh the SVG drawing coordinate system whenever the panel is visible.
+    svg.setAttribute("viewBox", "0 0 " + rect.width + " " + rect.height);
     const points = selected.map(index => dotCenter(dots[index]));
     if (drawing && lastPointer) points.push(lastPointer);
     line.setAttribute("points", points.map(point => point.x + "," + point.y).join(" "));
