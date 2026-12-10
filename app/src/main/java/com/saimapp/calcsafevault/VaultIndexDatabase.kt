@@ -90,6 +90,11 @@ internal class VaultIndexDatabase(context: Context) :
         return records
     }
 
+    fun updateMetadataBlob(id: String, metadataBlob: String): Int {
+        val values = ContentValues().apply { put("metadata_blob", metadataBlob) }
+        return writableDatabase.update("vault_media", values, "id = ?", arrayOf(id))
+    }
+
     fun remove(id: String): Int =
         writableDatabase.delete("vault_media", "id = ?", arrayOf(id))
 }
