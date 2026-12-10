@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Stores only an encrypted metadata blob and an opaque encrypted-media filename. */
 internal class VaultIndexDatabase(context: Context) :
-    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 4) {
+    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -20,12 +20,46 @@ internal class VaultIndexDatabase(context: Context) :
             )
         """.trimIndent())
         createKeyWrapperTable(db)
+        createAttemptTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) migratePlainMetadataToEncryptedBlob(db)
         if (oldVersion < 3) createKeyWrapperTable(db)
         if (oldVersion < 4) migrateKeyWrapperTable(db)
+        if (oldVersion < 5) createAttemptTable(db)
+    }
+
+    private fun createAttemptTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS vault_unlock_attempts (
+                method TEXT PRIMARY KEY NOT NULL,
+                failure_count INTEGER NOT NULL,
+                locked_until INTEGER NOT NULL
+            )
+        """.trimIndent())
+    }
+
+    fun readUnlockAttempt(method: String): UnlockAttemptState {
+        readableDatabase.query(
+            "vault_unlock_attempts",
+            arrayOf("failure_count", "locked_until"),
+            "method = ?", arrayOf(method), null, null, null
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return UnlockAttemptState(0, 0L)
+            return UnlockAttemptState(cursor.getInt(0), cursor.getLong(1))
+        }
+    }
+
+    fun saveUnlockAttempt(method: String, state: UnlockAttemptState) {
+        val values = ContentValues().apply {
+            put("method", method)
+            put("failure_count", state.failureCount)
+            put("locked_until", state.lockedUntilMillis)
+        }
+        writableDatabase.insertWithOnConflict(
+            "vault_unlock_attempts", null, values, SQLiteDatabase.CONFLICT_REPLACE
+        )
     }
 
     private fun createKeyWrapperTable(db: SQLiteDatabase) {
@@ -214,4 +248,9 @@ internal data class StoredMasterKeyWrapper(
     val saltBase64: String?,
     val kdfParameters: String?,
     val wrappedMasterKey: String
+)
+
+internal data class UnlockAttemptState(
+    val failureCount: Int,
+    val lockedUntilMillis: Long
 )
