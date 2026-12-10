@@ -177,7 +177,7 @@ class MainActivity : FragmentActivity() {
             if (item.integrityVerified && !item.sourceHidden && !item.sourceMediaUri.isNullOrBlank()) {
                 val hideButton = Button(this).apply {
                     text = "Hide original from Gallery (Android Trash)"
-                    setOnClickListener { requestHideOriginal(item) }
+                    setOnClickListener { authenticateForHide(item) }
                 }
                 savedItemsLayout.addView(hideButton)
             } else if (item.sourceHidden) {
@@ -188,7 +188,7 @@ class MainActivity : FragmentActivity() {
                 if (!item.sourceMediaUri.isNullOrBlank()) {
                     val restoreButton = Button(this).apply {
                         text = "Unhide / Restore original to Gallery"
-                        setOnClickListener { requestRestoreOriginal(item) }
+                        setOnClickListener { authenticateForRestore(item) }
                     }
                     savedItemsLayout.addView(restoreButton)
                 }
@@ -336,6 +336,92 @@ class MainActivity : FragmentActivity() {
             }
         )
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    /** Require fresh biometric authentication and a fresh integrity check before hiding. */
+    private fun authenticateForHide(item: PrivateMediaStore.Item) {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            statusText.text = "Strong biometric authentication is unavailable. Gallery item was not changed."
+            return
+        }
+        val cipher = try {
+            VaultKeyManager.createDecryptCipher(item.iv)
+        } catch (error: Exception) {
+            statusText.text = "Could not prepare encrypted-copy verification. Gallery item was not changed.\\n${error.message}"
+            return
+        }
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("CalcSafe Vault")
+            .setSubtitle("Verify the encrypted copy before moving the original to Trash")
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val authorizedCipher = result.cryptoObject?.cipher
+                    if (authorizedCipher == null) {
+                        statusText.text = "Verification could not start. Original was not changed."
+                        return
+                    }
+                    var temp: File? = null
+                    try {
+                        temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, authorizedCipher)
+                        privateMediaStore.markIntegrityVerified(item)
+                        temp.delete()
+                        requestHideOriginal(item.copy(integrityVerified = true))
+                    } catch (error: Exception) {
+                        temp?.delete()
+                        statusText.text = "Encrypted copy verification failed. Original was NOT changed.\\n${error.message}"
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    statusText.text = "Hide cancelled: $errString. Original was not changed."
+                }
+
+                override fun onAuthenticationFailed() {
+                    statusText.text = "Biometric not recognized. Try again."
+                }
+            }
+        )
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    /** Require fresh biometric authentication before asking Android to restore the item. */
+    private fun authenticateForRestore(item: PrivateMediaStore.Item) {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            statusText.text = "Strong biometric authentication is unavailable. Restore was not requested."
+            return
+        }
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("CalcSafe Vault")
+            .setSubtitle("Authenticate to restore the original Gallery item")
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    requestRestoreOriginal(item)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    statusText.text = "Restore cancelled: $errString."
+                }
+
+                override fun onAuthenticationFailed() {
+                    statusText.text = "Biometric not recognized. Try again."
+                }
+            }
+        )
+        prompt.authenticate(promptInfo)
     }
 
     /**
