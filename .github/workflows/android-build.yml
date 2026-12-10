@@ -1,12 +1,7 @@
 name: Android debug build
 
+# Manual only: do not create APKs automatically while development is in progress.
 on:
-  push:
-    branches:
-      - android-native
-  pull_request:
-    branches:
-      - android-native
   workflow_dispatch:
 
 jobs:
