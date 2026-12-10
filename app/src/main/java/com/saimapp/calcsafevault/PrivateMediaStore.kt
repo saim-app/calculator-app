@@ -126,7 +126,9 @@ internal class PrivateMediaStore(context: Context) {
     /** Mark verified only after GCM tag and plaintext SHA-256 both pass. */
     fun markIntegrityVerified(item: Item) {
         val verified = item.copy(integrityVerified = true)
-        index.updateMetadataBlob(item.id, encodeMetadata(verified))
+        check(index.updateMetadataBlob(item.id, encodeMetadata(verified)) == 1) {
+            "Vault record could not be updated after verification"
+        }
     }
 
     /** Call only after Android confirms its MediaStore delete operation completed. */
@@ -135,7 +137,9 @@ internal class PrivateMediaStore(context: Context) {
         require(!item.sourceMediaUri.isNullOrBlank()) { "No supported Gallery media item is linked" }
         // Keep the MediaStore URI encrypted in metadata so a later Unhide can restore it.
         val hidden = item.copy(sourceHidden = true)
-        index.updateMetadataBlob(item.id, encodeMetadata(hidden))
+        check(index.updateMetadataBlob(item.id, encodeMetadata(hidden)) == 1) {
+            "Vault record could not be updated after Gallery trash confirmation"
+        }
     }
 
     /** Called only after Android confirms the item was restored from Trash. */
@@ -143,7 +147,9 @@ internal class PrivateMediaStore(context: Context) {
         require(item.sourceHidden) { "This Vault item is not marked as hidden" }
         require(!item.sourceMediaUri.isNullOrBlank()) { "No original Gallery item is linked" }
         val restored = item.copy(sourceHidden = false)
-        index.updateMetadataBlob(item.id, encodeMetadata(restored))
+        check(index.updateMetadataBlob(item.id, encodeMetadata(restored)) == 1) {
+            "Vault record could not be updated after Gallery restore confirmation"
+        }
     }
 
     /**
