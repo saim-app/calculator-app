@@ -14,12 +14,13 @@ import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.CipherOutputStream
 
-/** Encrypted files live in noBackupFilesDir. This class never deletes the source URI. */
+/** Encrypted files live in noBackupFilesDir. Source media is never removed here. */
 internal class PrivateMediaStore(context: Context) {
-    private val root = File(context.noBackupFilesDir, "private_media").apply {
+    private val appContext = context.applicationContext
+    private val root = File(appContext.noBackupFilesDir, "private_media").apply {
         if (!exists() && !mkdirs()) error("Cannot create private media directory")
     }
-    private val index = VaultIndexDatabase(context.applicationContext)
+    private val index = VaultIndexDatabase(appContext)
 
     data class Item(
         val id: String,
@@ -28,10 +29,18 @@ internal class PrivateMediaStore(context: Context) {
         val iv: ByteArray,
         val encryptedFile: File,
         val sha256: String,
-        val createdAt: Long
+        val createdAt: Long,
+        val sourceMediaUri: String?,
+        val integrityVerified: Boolean,
+        val sourceHidden: Boolean
     )
 
-    fun importEncrypted(source: Uri, resolver: ContentResolver, cipher: Cipher): Item {
+    fun importEncrypted(
+        source: Uri,
+        sourceMediaUri: Uri?,
+        resolver: ContentResolver,
+        cipher: Cipher
+    ): Item {
         val name = queryDisplayName(source, resolver)
         val mime = resolver.getType(source) ?: "application/octet-stream"
         val id = UUID.randomUUID().toString()
@@ -39,6 +48,13 @@ internal class PrivateMediaStore(context: Context) {
         val digest = MessageDigest.getInstance("SHA-256")
         val iv = cipher.iv ?: error("Keystore did not provide a GCM IV")
         val createdAt = System.currentTimeMillis()
+
+        // Persist only a canonical, single-item MediaStore URI, inside encrypted metadata.
+        val safeMediaUri = sourceMediaUri?.takeIf {
+            it.scheme == ContentResolver.SCHEME_CONTENT &&
+                it.authority == "media" &&
+                it.lastPathSegment?.toLongOrNull() != null
+        }?.toString()
 
         try {
             val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
@@ -56,15 +72,8 @@ internal class PrivateMediaStore(context: Context) {
                 }
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            val item = Item(id, name, mime, iv, destination, hash, createdAt)
-            val metadata = JSONObject()
-                .put("displayName", item.displayName)
-                .put("mimeType", item.mimeType)
-                .put("ivBase64", Base64.encodeToString(item.iv, Base64.NO_WRAP))
-                .put("sha256", item.sha256)
-                .toString()
-            val encryptedMetadata = VaultMetadataCrypto.encryptToBase64(metadata)
-            index.save(item.id, encryptedMetadata, item.encryptedFile.name, item.createdAt)
+            val item = Item(id, name, mime, iv, destination, hash, createdAt, safeMediaUri, false, false)
+            index.save(item.id, encodeMetadata(item), item.encryptedFile.name, item.createdAt)
             return item
         } catch (error: Exception) {
             destination.delete()
@@ -77,19 +86,53 @@ internal class PrivateMediaStore(context: Context) {
         val encryptedFile = File(root, record.encryptedFileName)
         if (!encryptedFile.isFile) return@mapNotNull null
         try {
-            val metadata = JSONObject(VaultMetadataCrypto.decryptFromBase64(record.metadataBlob))
-            Item(
-                record.id,
-                metadata.getString("displayName"),
-                metadata.getString("mimeType"),
-                Base64.decode(metadata.getString("ivBase64"), Base64.NO_WRAP),
-                encryptedFile,
-                metadata.getString("sha256"),
-                record.createdAt
-            )
+            decodeItem(record.id, record.createdAt, encryptedFile, record.metadataBlob)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun decodeItem(id: String, createdAt: Long, encryptedFile: File, blob: String): Item {
+        val metadata = JSONObject(VaultMetadataCrypto.decryptFromBase64(blob))
+        return Item(
+            id,
+            metadata.getString("displayName"),
+            metadata.getString("mimeType"),
+            Base64.decode(metadata.getString("ivBase64"), Base64.NO_WRAP),
+            encryptedFile,
+            metadata.getString("sha256"),
+            createdAt,
+            metadata.optString("sourceMediaUri").takeIf { it.isNotBlank() },
+            metadata.optBoolean("integrityVerified", false),
+            metadata.optBoolean("sourceHidden", false)
+        )
+    }
+
+    private fun encodeMetadata(item: Item): String {
+        val metadata = JSONObject()
+            .put("displayName", item.displayName)
+            .put("mimeType", item.mimeType)
+            .put("ivBase64", Base64.encodeToString(item.iv, Base64.NO_WRAP))
+            .put("sha256", item.sha256)
+            .put("sourceMediaUri", item.sourceMediaUri ?: JSONObject.NULL)
+            .put("integrityVerified", item.integrityVerified)
+            .put("sourceHidden", item.sourceHidden)
+            .toString()
+        return VaultMetadataCrypto.encryptToBase64(metadata)
+    }
+
+    /** Mark verified only after GCM tag and plaintext SHA-256 both pass. */
+    fun markIntegrityVerified(item: Item) {
+        val verified = item.copy(integrityVerified = true)
+        index.updateMetadataBlob(item.id, encodeMetadata(verified))
+    }
+
+    /** Call only after Android confirms its MediaStore delete operation completed. */
+    fun markSourceHidden(item: Item) {
+        require(item.integrityVerified) { "The encrypted copy has not passed integrity verification" }
+        require(!item.sourceMediaUri.isNullOrBlank()) { "No supported Gallery media item is linked" }
+        val hidden = item.copy(sourceMediaUri = null, sourceHidden = true)
+        index.updateMetadataBlob(item.id, encodeMetadata(hidden))
     }
 
     /**
@@ -113,7 +156,6 @@ internal class PrivateMediaStore(context: Context) {
                             output.write(plainChunk)
                         }
                     }
-                    // doFinal validates the AES-GCM authentication tag.
                     val finalChunk = cipher.doFinal()
                     if (finalChunk.isNotEmpty()) {
                         digest.update(finalChunk)
@@ -123,22 +165,15 @@ internal class PrivateMediaStore(context: Context) {
                 }
             }
 
-            val actualHash = digest.digest()
-                .joinToString("") { "%02x".format(it) }
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
             if (!MessageDigest.isEqual(
                     actualHash.toByteArray(Charsets.US_ASCII),
                     item.sha256.toByteArray(Charsets.US_ASCII)
                 )
-            ) {
-                error("The decrypted file did not match its saved integrity hash")
-            }
+            ) error("The decrypted file did not match its saved integrity hash")
 
-            if (verified.exists() && !verified.delete()) {
-                error("Could not replace the previous temporary preview")
-            }
-            if (!partial.renameTo(verified)) {
-                error("Could not finalize the verified preview file")
-            }
+            if (verified.exists() && !verified.delete()) error("Could not replace previous preview")
+            if (!partial.renameTo(verified)) error("Could not finalize verified preview")
             return verified
         } catch (error: Exception) {
             partial.delete()
