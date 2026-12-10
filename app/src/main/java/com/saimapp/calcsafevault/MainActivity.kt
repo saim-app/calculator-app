@@ -371,7 +371,9 @@ class MainActivity : FragmentActivity() {
                     try {
                         temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, authorizedCipher)
                         privateMediaStore.markIntegrityVerified(item)
-                        temp.delete()
+                        check(temp.delete()) {
+                            "Could not clear the temporary plaintext verification file. Original was not changed."
+                        }
                         requestHideOriginal(item.copy(integrityVerified = true))
                     } catch (error: Exception) {
                         temp?.delete()
