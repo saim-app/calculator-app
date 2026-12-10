@@ -498,5 +498,6 @@ window.VaultSecurity = VaultSecurity;
       }
     }
     setupPatternUI();
+    watchVaultVisibility();
   });
 })();
