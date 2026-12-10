@@ -33,6 +33,29 @@ class MainActivity : FragmentActivity() {
     private var previewFile: File? = null
     private var previewBitmap: Bitmap? = null
     private var pendingHideItem: PrivateMediaStore.Item? = null
+    private var pendingRestoreItem: PrivateMediaStore.Item? = null
+
+    private val restoreMediaRequest = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val item = pendingRestoreItem
+        pendingRestoreItem = null
+        if (item == null) {
+            statusText.text = "Gallery restore finished, but no Vault item was selected."
+            return@registerForActivityResult
+        }
+        if (result.resultCode == RESULT_OK) {
+            try {
+                privateMediaStore.markSourceRestored(item)
+                statusText.text = "Android restored the original media item. The encrypted Vault copy is also retained."
+                refreshSavedItems()
+            } catch (error: Exception) {
+                statusText.text = "Android accepted the restore request, but Vault status could not be updated. Please check Gallery.\\n${error.message}"
+            }
+        } else {
+            statusText.text = "You cancelled restore. The item remains in Android Trash; the encrypted Vault copy is safe."
+        }
+    }
 
     private val hideMediaRequest = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -162,6 +185,13 @@ class MainActivity : FragmentActivity() {
                     text = "Original moved to Android Trash. Encrypted Vault copy is retained."
                     setPadding(8, 4, 8, 8)
                 })
+                if (!item.sourceMediaUri.isNullOrBlank()) {
+                    val restoreButton = Button(this).apply {
+                        text = "Unhide / Restore original to Gallery"
+                        setOnClickListener { requestRestoreOriginal(item) }
+                    }
+                    savedItemsLayout.addView(restoreButton)
+                }
             } else if (item.sourceMediaUri.isNullOrBlank()) {
                 savedItemsLayout.addView(TextView(this).apply {
                     text = "Gallery hide is unavailable for this provider/file."
@@ -288,6 +318,7 @@ class MainActivity : FragmentActivity() {
                             error("This media type cannot be previewed")
                         }
                         statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
+                        refreshSavedItems()
                     } catch (error: Exception) {
                         clearPreview()
                         statusText.text = "Preview failed or integrity check did not pass.\n${error.message}"
@@ -329,6 +360,29 @@ class MainActivity : FragmentActivity() {
         } catch (error: Exception) {
             pendingHideItem = null
             statusText.text = "Could not request Gallery permission. Original was not changed.\\n${error.message}"
+        }
+    }
+
+    /** Restore the original MediaStore item from Android Trash with user approval. */
+    private fun requestRestoreOriginal(item: PrivateMediaStore.Item) {
+        if (!item.sourceHidden) {
+            statusText.text = "This item is not marked as hidden."
+            return
+        }
+        val uri = item.sourceMediaUri?.let { Uri.parse(it) }
+        if (uri == null || uri.authority != "media") {
+            statusText.text = "The original Gallery item cannot be restored from this Vault record."
+            return
+        }
+        try {
+            // value=false asks Android to remove the trashed state.
+            val request = MediaStore.createTrashRequest(contentResolver, listOf(uri), false)
+            pendingRestoreItem = item
+            restoreMediaRequest.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            statusText.text = "Please approve Android's system restore confirmation."
+        } catch (error: Exception) {
+            pendingRestoreItem = null
+            statusText.text = "Could not request Gallery restore. The encrypted Vault copy remains safe.\\n${error.message}"
         }
     }
 
