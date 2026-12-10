@@ -292,8 +292,10 @@ window.VaultSecurity = VaultSecurity;
 
   window.showPattern = function () {
     const login = document.getElementById("login");
+    const vault = document.getElementById("privateVault");
     const section = document.getElementById("pattern");
     if (login) login.classList.add("hidden");
+    if (vault) vault.classList.add("hidden");
     if (section) section.classList.remove("hidden");
     firstPattern = null;
     message(VaultSecurity.isPatternConfigured()
@@ -442,6 +444,7 @@ window.VaultSecurity = VaultSecurity;
   async function unlockMediaWithPin(pin) {
     if (localStorage.getItem(MEDIA_KEY_WRAPPER_PIN)) {
       await unwrapMediaMasterKey(pin, "calcsafe_vault_salt", MEDIA_KEY_WRAPPER_PIN);
+      await migrateOldMediaToEncryption();
     } else if (localStorage.getItem(MEDIA_KEY_WRAPPER_PATTERN) && unlockedMasterBytes) {
       await wrapMediaMasterKey(pin, "calcsafe_vault_salt", MEDIA_KEY_WRAPPER_PIN);
     } else if (!localStorage.getItem(MEDIA_KEY_WRAPPER_PATTERN)) {
