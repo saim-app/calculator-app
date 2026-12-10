@@ -1,6 +1,6 @@
 package com.saimapp.calcsafevault
 
-import android.util.Base64
+import java.util.Base64
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -53,9 +53,9 @@ internal object VaultPasscodeWrapper {
             cipher.updateAAD(aad(FORMAT_VERSION, ITERATIONS))
             val ciphertext = cipher.doFinal(masterKey)
             Wrapped(
-                Base64.encodeToString(salt, Base64.NO_WRAP),
-                Base64.encodeToString(iv, Base64.NO_WRAP),
-                Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+                Base64.getEncoder().withoutPadding().encodeToString(salt),
+                Base64.getEncoder().withoutPadding().encodeToString(iv),
+                Base64.getEncoder().withoutPadding().encodeToString(ciphertext)
             )
         } finally {
             key.encoded?.fill(0)
@@ -70,9 +70,9 @@ internal object VaultPasscodeWrapper {
         val iterations = parts[1].toInt()
         require(version == FORMAT_VERSION) { "Unsupported passcode wrapper version" }
         require(iterations in 100_000..2_000_000) { "Unsafe KDF iteration count" }
-        val salt = Base64.decode(parts[2], Base64.NO_WRAP)
-        val iv = Base64.decode(parts[3], Base64.NO_WRAP)
-        val ciphertext = Base64.decode(parts[4], Base64.NO_WRAP)
+        val salt = Base64.getDecoder().decode(parts[2])
+        val iv = Base64.getDecoder().decode(parts[3])
+        val ciphertext = Base64.getDecoder().decode(parts[4])
         require(salt.size == SALT_BYTES && iv.size == IV_BYTES) { "Invalid wrapper parameters" }
         require(ciphertext.size == MASTER_KEY_BYTES + 16) { "Invalid wrapped key length" }
         val key = derive(passcode, salt, iterations)
