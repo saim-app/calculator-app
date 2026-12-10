@@ -12,7 +12,6 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
 import javax.crypto.CipherOutputStream
 
 /** Encrypted files live in noBackupFilesDir. This class never deletes the source URI. */
@@ -93,17 +92,57 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
-    fun decryptToCache(item: Item, cacheDir: File, cipher: Cipher): File {
-        val output = File(cacheDir, "vault-preview-" + item.id)
+    /**
+     * Decrypts into a temporary app-private file, validates the GCM tag and
+     * compares the plaintext SHA-256 before making the preview file available.
+     */
+    fun decryptAndVerifyToCache(item: Item, cacheDir: File, cipher: Cipher): File {
+        val partial = File(cacheDir, "vault-preview-" + item.id + ".partial")
+        val verified = File(cacheDir, "vault-preview-" + item.id)
+        val digest = MessageDigest.getInstance("SHA-256")
         try {
             FileInputStream(item.encryptedFile).use { input ->
-                CipherInputStream(input, cipher).use { decrypted ->
-                    FileOutputStream(output).use { target -> decrypted.copyTo(target) }
+                FileOutputStream(partial).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        val plainChunk = cipher.update(buffer, 0, count)
+                        if (plainChunk != null && plainChunk.isNotEmpty()) {
+                            digest.update(plainChunk)
+                            output.write(plainChunk)
+                        }
+                    }
+                    // doFinal validates the AES-GCM authentication tag.
+                    val finalChunk = cipher.doFinal()
+                    if (finalChunk.isNotEmpty()) {
+                        digest.update(finalChunk)
+                        output.write(finalChunk)
+                    }
+                    output.fd.sync()
                 }
             }
-            return output
+
+            val actualHash = digest.digest()
+                .joinToString("") { "%02x".format(it) }
+            if (!MessageDigest.isEqual(
+                    actualHash.toByteArray(Charsets.US_ASCII),
+                    item.sha256.toByteArray(Charsets.US_ASCII)
+                )
+            ) {
+                error("The decrypted file did not match its saved integrity hash")
+            }
+
+            if (verified.exists() && !verified.delete()) {
+                error("Could not replace the previous temporary preview")
+            }
+            if (!partial.renameTo(verified)) {
+                error("Could not finalize the verified preview file")
+            }
+            return verified
         } catch (error: Exception) {
-            output.delete()
+            partial.delete()
+            verified.delete()
             throw error
         }
     }
