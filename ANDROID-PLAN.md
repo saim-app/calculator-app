@@ -110,3 +110,14 @@ Testing checklist (must be executed later, not merely documented):
 - Database upgrades from each supported prior schema version without data loss.
 - PIN/pattern/recovery wrappers, retry throttling, biometric enrollment changes, Keystore invalidation and recovery, after those features are actually implemented.
 - No real private media until all tests and security review pass.
+
+
+## Offline recovery wrapper prototype (not integrated)
+
+- `VaultRecoveryWrapper.kt` creates a random 256-bit recovery secret and encodes it as a human-readable code with a checksum.
+- The recovery secret encrypts the 256-bit VMK using AES-256-GCM with a fresh 96-bit IV and versioned AAD.
+- The recovery code is not a user-chosen word or short PIN. It has high random entropy and must be shown once for the user to write down/store offline.
+- Anyone who obtains the recovery code and the matching encrypted wrapper can recover the VMK. Never log it, email it, or silently back it up.
+- Unit tests cover recovery, invalid-code rejection, and uniqueness.
+- This remains a primitive only. There is no screen to display/confirm the code, no database integration for recovery wrapper yet, no key rotation, and no full restore workflow. Do not use it with real data until implemented and tested.
+- A lost recovery code cannot be reconstructed. If all other wrappers are lost or invalidated, encrypted media may become permanently inaccessible. This risk must be explained before setup.
