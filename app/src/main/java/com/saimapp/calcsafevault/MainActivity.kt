@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -11,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -30,6 +32,29 @@ class MainActivity : FragmentActivity() {
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
     private var previewFile: File? = null
     private var previewBitmap: Bitmap? = null
+    private var pendingHideItem: PrivateMediaStore.Item? = null
+
+    private val hideMediaRequest = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val item = pendingHideItem
+        pendingHideItem = null
+        if (item == null) {
+            statusText.text = "Gallery request finished, but no Vault item was selected."
+            return@registerForActivityResult
+        }
+        if (result.resultCode == RESULT_OK) {
+            try {
+                privateMediaStore.markSourceHidden(item)
+                statusText.text = "Android moved the selected original to Trash. The encrypted Vault copy remains saved. Trash may be cleared automatically by Android."
+                refreshSavedItems()
+            } catch (error: Exception) {
+                statusText.text = "Android accepted the request, but Vault status could not be updated. The encrypted copy remains saved. Please check Gallery Trash.\\n${error.message}"
+            }
+        } else {
+            statusText.text = "You cancelled the Gallery change. The original remains where it was; the encrypted copy is still saved."
+        }
+    }
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -126,6 +151,23 @@ class MainActivity : FragmentActivity() {
             }
             savedItemsLayout.addView(details)
             savedItemsLayout.addView(previewButton)
+            if (item.integrityVerified && !item.sourceHidden && !item.sourceMediaUri.isNullOrBlank()) {
+                val hideButton = Button(this).apply {
+                    text = "Hide original from Gallery (Android Trash)"
+                    setOnClickListener { requestHideOriginal(item) }
+                }
+                savedItemsLayout.addView(hideButton)
+            } else if (item.sourceHidden) {
+                savedItemsLayout.addView(TextView(this).apply {
+                    text = "Original moved to Android Trash. Encrypted Vault copy is retained."
+                    setPadding(8, 4, 8, 8)
+                })
+            } else if (item.sourceMediaUri.isNullOrBlank()) {
+                savedItemsLayout.addView(TextView(this).apply {
+                    text = "Gallery hide is unavailable for this provider/file."
+                    setPadding(8, 4, 8, 8)
+                })
+            }
         }
     }
 
@@ -165,8 +207,9 @@ class MainActivity : FragmentActivity() {
                         return
                     }
                     try {
-                        privateMediaStore.importEncrypted(uri, contentResolver, authorizedCipher)
-                        statusText.text = "Encrypted copy and protected record saved. Original file was NOT deleted."
+                        val mediaUri = try { MediaStore.getMediaUri(this@MainActivity, uri) } catch (_: Exception) { null }
+                        privateMediaStore.importEncrypted(uri, mediaUri, contentResolver, authorizedCipher)
+                        statusText.text = "Encrypted copy saved. Original file was NOT changed."
                         refreshSavedItems()
                     } catch (error: Exception) {
                         statusText.text = "Import failed. No original file was deleted.\n${error.message}"
@@ -227,6 +270,7 @@ class MainActivity : FragmentActivity() {
                         val file = privateMediaStore.decryptAndVerifyToCache(
                             selected, cacheDir, authorizedCipher
                         )
+                        privateMediaStore.markIntegrityVerified(selected)
                         previewFile = file
                         if (selected.mimeType.startsWith("image/")) {
                             val bitmap = BitmapFactory.decodeFile(file.absolutePath)
@@ -261,6 +305,31 @@ class MainActivity : FragmentActivity() {
             }
         )
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    /**
+     * Move the original into Android's reversible Trash only after the encrypted
+     * copy has passed authenticated decryption and SHA-256 verification.
+     */
+    private fun requestHideOriginal(item: PrivateMediaStore.Item) {
+        if (!item.integrityVerified) {
+            statusText.text = "First verify the encrypted copy before hiding the original."
+            return
+        }
+        val uri = item.sourceMediaUri?.let { Uri.parse(it) }
+        if (uri == null || uri.authority != "media") {
+            statusText.text = "This selected file is not a supported local Gallery media item."
+            return
+        }
+        try {
+            val request = MediaStore.createTrashRequest(contentResolver, listOf(uri), true)
+            pendingHideItem = item
+            hideMediaRequest.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            statusText.text = "Please review Android's system confirmation. Nothing changes unless you approve it."
+        } catch (error: Exception) {
+            pendingHideItem = null
+            statusText.text = "Could not request Gallery permission. Original was not changed.\\n${error.message}"
+        }
     }
 
     private fun clearPreview() {
