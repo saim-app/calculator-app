@@ -139,3 +139,18 @@ Testing checklist (must be executed later, not merely documented):
 - The returned recovery code must be shown to the user and verified offline before any setup can be considered complete. There is currently no safe recovery-code confirmation screen; therefore this coordinator must not yet be called by the app.
 - This setup still uses the existing biometric-gated media Keystore key as the biometric wrapper. It does not solve biometric-enrollment invalidation or replace the direct media encryption key.
 - None of the new wrappers are used to encrypt/decrypt media yet. Existing Vault media continues to use the original per-operation biometric Keystore key.
+
+
+## Master-key unlock coordinator prototype (not connected to UI/media)
+
+- `VaultKeyUnlocker.kt` now has methods to open the same VMK using the PIN wrapper, pattern wrapper, offline recovery wrapper, or a Cipher supplied after successful biometric authentication.
+- PIN and pattern unlock paths check the persisted local throttle before attempting PBKDF2 unwrap, record failures, and clear the supplied passcode character arrays.
+- Successful PIN/pattern unlock resets that method's failure count.
+- Recovery-code and biometric unlock paths are not rate-limited by this PIN/pattern throttle; recovery attempts need a separate careful policy that does not permanently lock out the only recovery route.
+- This coordinator is not called from MainActivity. It does not yet unlock the media store, and existing media still uses the original direct biometric Keystore key.
+- Do not treat the VMK wrappers as active account authentication until a UI, recovery confirmation, key invalidation handling, and integration tests exist.
+
+## Review note: database upgrade path
+
+- The version-3 legacy key-wrapper table schema is explicitly recreated for older database versions before the version-3-to-4 table migration runs. This fixes the upgrade path for databases upgrading from earlier schema versions.
+- Schema upgrades still need instrumentation tests using real old database fixtures; no migration test has been run yet.
