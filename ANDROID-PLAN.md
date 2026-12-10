@@ -64,6 +64,18 @@ Proposed target architecture (design only; not implemented yet):
 - Reference: https://developer.android.com/identity/sign-in/biometric-auth
 
 
+
+## Master-key migration prototype status (not integrated)
+
+The following scaffolding has now been added:
+- SQLite database version 3 creates a dedicated `vault_key_wrappers` table for one versioned wrapped-master-key envelope.
+- `VaultMasterKey.kt` generates a random 256-bit VMK and provides AES-GCM envelope wrap/unwrap helpers.
+- `VaultKeyManager.kt` exposes ciphers for wrapping and unwrapping through the existing biometric-gated Keystore key.
+
+This is deliberately NOT connected to import, preview, hide, or restore yet. Existing media still uses the original direct biometric-gated Keystore key. No existing encrypted media has been re-encrypted, and no old key has been replaced or deleted.
+
+Important: this first transitional wrapper uses the same biometric-only Keystore key as the current media encryption. Android documents that such keys can be irreversibly invalidated after biometric enrollment changes unless configured otherwise. Therefore this prototype does not yet solve recovery and must not be presented as PIN/Pattern recovery or cross-device migration. The next work must introduce and test a genuine independent recovery wrapper before switching any media to the VMK.
+
 ## Build workflow
 
 The GitHub Actions workflow is manual-only. Do not trigger it or create an APK unless the user explicitly asks.
