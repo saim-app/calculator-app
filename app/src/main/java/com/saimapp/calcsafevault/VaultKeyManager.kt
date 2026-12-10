@@ -46,6 +46,13 @@ internal object VaultKeyManager {
             init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         }
 
+    /** Cipher for wrapping a new Vault master key after biometric authorization. */
+    fun createMasterKeyWrapCipher(): Cipher = createEncryptCipher()
+
+    /** Cipher for unwrapping the Vault master key after biometric authorization. */
+    fun createMasterKeyUnwrapCipher(envelopeIv: ByteArray): Cipher =
+        createDecryptCipher(envelopeIv)
+
     fun createDecryptCipher(iv: ByteArray): Cipher =
         Cipher.getInstance(TRANSFORMATION).apply {
             init(
