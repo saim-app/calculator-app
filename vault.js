@@ -232,6 +232,9 @@ window.VaultSecurity = VaultSecurity;
     svg.style.overflow = "visible";
     svg.style.pointerEvents = "none";
     svg.style.zIndex = "0";
+    const initialGridRect = grid.getBoundingClientRect();
+    svg.setAttribute("viewBox", "0 0 " + initialGridRect.width + " " + initialGridRect.height);
+    svg.setAttribute("preserveAspectRatio", "none");
     line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
     line.setAttribute("fill", "none");
     line.setAttribute("stroke", "#42d6bd");
@@ -261,12 +264,19 @@ window.VaultSecurity = VaultSecurity;
       });
     });
 
-    grid.addEventListener("pointermove", event => {
+    document.addEventListener("pointermove", event => {
       if (!drawing) return;
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const dot = target && target.closest ? target.closest("#pattern .dot") : null;
+      if (dot) addDot(dot);
+
       const rect = grid.getBoundingClientRect();
       lastPointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      if (svg) {
+        svg.setAttribute("viewBox", "0 0 " + rect.width + " " + rect.height);
+      }
       paintLines();
-    });
+    }, { passive: true });
 
     document.addEventListener("pointerup", finishPattern);
     document.addEventListener("pointercancel", finishPattern);
