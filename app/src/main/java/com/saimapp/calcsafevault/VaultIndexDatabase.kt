@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Stores only an encrypted metadata blob and an opaque encrypted-media filename. */
 internal class VaultIndexDatabase(context: Context) :
-    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 3) {
+    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -25,17 +25,35 @@ internal class VaultIndexDatabase(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) migratePlainMetadataToEncryptedBlob(db)
         if (oldVersion < 3) createKeyWrapperTable(db)
+        if (oldVersion < 4) migrateKeyWrapperTable(db)
     }
 
     private fun createKeyWrapperTable(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE IF NOT EXISTS vault_key_wrappers (
-                wrapper_id INTEGER PRIMARY KEY CHECK(wrapper_id = 1),
+                wrapper_id TEXT PRIMARY KEY NOT NULL,
+                wrapper_type TEXT NOT NULL,
                 format_version INTEGER NOT NULL,
+                salt_base64 TEXT,
+                kdf_parameters TEXT,
                 wrapped_master_key TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             )
         """.trimIndent())
+    }
+
+    private fun migrateKeyWrapperTable(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE vault_key_wrappers RENAME TO vault_key_wrappers_v3")
+        createKeyWrapperTable(db)
+        db.execSQL("""
+            INSERT INTO vault_key_wrappers
+                (wrapper_id, wrapper_type, format_version, salt_base64,
+                 kdf_parameters, wrapped_master_key, created_at)
+            SELECT 'biometric-v1', 'biometric', format_version, NULL,
+                   NULL, wrapped_master_key, created_at
+            FROM vault_key_wrappers_v3
+        """.trimIndent())
+        db.execSQL("DROP TABLE vault_key_wrappers_v3")
     }
 
     private fun migratePlainMetadataToEncryptedBlob(db: SQLiteDatabase) {
@@ -103,25 +121,48 @@ internal class VaultIndexDatabase(context: Context) :
         return records
     }
 
-    fun saveMasterKeyWrapper(formatVersion: Int, wrappedMasterKey: String) {
+    fun saveMasterKeyWrapper(
+        wrapperId: String,
+        wrapperType: String,
+        formatVersion: Int,
+        saltBase64: String?,
+        kdfParameters: String?,
+        wrappedMasterKey: String
+    ) {
         val values = ContentValues().apply {
-            put("wrapper_id", 1)
+            put("wrapper_id", wrapperId)
+            put("wrapper_type", wrapperType)
             put("format_version", formatVersion)
+            put("salt_base64", saltBase64)
+            put("kdf_parameters", kdfParameters)
             put("wrapped_master_key", wrappedMasterKey)
             put("created_at", System.currentTimeMillis())
         }
-        writableDatabase.insertOrThrow("vault_key_wrappers", null, values)
+        writableDatabase.insertWithOnConflict(
+            "vault_key_wrappers", null, values, SQLiteDatabase.CONFLICT_REPLACE
+        )
     }
 
-    fun readMasterKeyWrapper(): StoredMasterKeyWrapper? {
+    fun readMasterKeyWrappers(): List<StoredMasterKeyWrapper> {
+        val result = mutableListOf<StoredMasterKeyWrapper>()
         readableDatabase.query(
             "vault_key_wrappers",
-            arrayOf("format_version", "wrapped_master_key"),
-            "wrapper_id = ?", arrayOf("1"), null, null, null
+            arrayOf("wrapper_id", "wrapper_type", "format_version", "salt_base64",
+                "kdf_parameters", "wrapped_master_key"),
+            null, null, null, null, "wrapper_id ASC"
         ).use { cursor ->
-            if (!cursor.moveToFirst()) return null
-            return StoredMasterKeyWrapper(cursor.getInt(0), cursor.getString(1))
+            while (cursor.moveToNext()) {
+                result += StoredMasterKeyWrapper(
+                    cursor.getString(0),
+                    cursor.getString(1),
+                    cursor.getInt(2),
+                    cursor.getString(3),
+                    cursor.getString(4),
+                    cursor.getString(5)
+                )
+            }
         }
+        return result
     }
 
     fun updateMetadataBlob(id: String, metadataBlob: String): Int {
@@ -141,6 +182,10 @@ internal data class StoredVaultRecord(
 )
 
 internal data class StoredMasterKeyWrapper(
+    val wrapperId: String,
+    val wrapperType: String,
     val formatVersion: Int,
+    val saltBase64: String?,
+    val kdfParameters: String?,
     val wrappedMasterKey: String
 )
