@@ -4,38 +4,68 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONObject
 
-/** Persistent metadata index; media bytes remain encrypted in app-private storage. */
+/** Stores only an encrypted metadata blob and an opaque encrypted-media filename. */
 internal class VaultIndexDatabase(context: Context) :
-    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 1) {
+    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE vault_media (
                 id TEXT PRIMARY KEY NOT NULL,
-                display_name TEXT NOT NULL,
-                mime_type TEXT NOT NULL,
-                iv_base64 TEXT NOT NULL,
+                metadata_blob TEXT NOT NULL,
                 encrypted_file_name TEXT NOT NULL,
-                sha256 TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             )
         """.trimIndent())
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Add explicit migrations before increasing the database version.
+        if (oldVersion < 2) migratePlainMetadataToEncryptedBlob(db)
     }
 
-    fun save(id: String, displayName: String, mimeType: String, ivBase64: String,
-             encryptedFileName: String, sha256: String, createdAt: Long) {
+    private fun migratePlainMetadataToEncryptedBlob(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE vault_media_new (
+                id TEXT PRIMARY KEY NOT NULL,
+                metadata_blob TEXT NOT NULL,
+                encrypted_file_name TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+
+        db.query(
+            "vault_media",
+            arrayOf("id", "display_name", "mime_type", "iv_base64", "encrypted_file_name", "sha256", "created_at"),
+            null, null, null, null, null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val metadata = JSONObject()
+                    .put("displayName", cursor.getString(1))
+                    .put("mimeType", cursor.getString(2))
+                    .put("ivBase64", cursor.getString(3))
+                    .put("sha256", cursor.getString(5))
+                    .toString()
+                val encryptedBlob = VaultMetadataCrypto.encryptToBase64(metadata)
+                val values = ContentValues().apply {
+                    put("id", cursor.getString(0))
+                    put("metadata_blob", encryptedBlob)
+                    put("encrypted_file_name", cursor.getString(4))
+                    put("created_at", cursor.getLong(6))
+                }
+                db.insertOrThrow("vault_media_new", null, values)
+            }
+        }
+        db.execSQL("DROP TABLE vault_media")
+        db.execSQL("ALTER TABLE vault_media_new RENAME TO vault_media")
+    }
+
+    fun save(id: String, metadataBlob: String, encryptedFileName: String, createdAt: Long) {
         val values = ContentValues().apply {
             put("id", id)
-            put("display_name", displayName)
-            put("mime_type", mimeType)
-            put("iv_base64", ivBase64)
+            put("metadata_blob", metadataBlob)
             put("encrypted_file_name", encryptedFileName)
-            put("sha256", sha256)
             put("created_at", createdAt)
         }
         writableDatabase.insertOrThrow("vault_media", null, values)
@@ -45,14 +75,15 @@ internal class VaultIndexDatabase(context: Context) :
         val records = mutableListOf<StoredVaultRecord>()
         readableDatabase.query(
             "vault_media",
-            arrayOf("id", "display_name", "mime_type", "iv_base64", "encrypted_file_name", "sha256", "created_at"),
+            arrayOf("id", "metadata_blob", "encrypted_file_name", "created_at"),
             null, null, null, null, "created_at DESC"
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 records += StoredVaultRecord(
-                    cursor.getString(0), cursor.getString(1), cursor.getString(2),
-                    cursor.getString(3), cursor.getString(4), cursor.getString(5),
-                    cursor.getLong(6)
+                    cursor.getString(0),
+                    cursor.getString(1),
+                    cursor.getString(2),
+                    cursor.getLong(3)
                 )
             }
         }
@@ -65,10 +96,7 @@ internal class VaultIndexDatabase(context: Context) :
 
 internal data class StoredVaultRecord(
     val id: String,
-    val displayName: String,
-    val mimeType: String,
-    val ivBase64: String,
+    val metadataBlob: String,
     val encryptedFileName: String,
-    val sha256: String,
     val createdAt: Long
 )
