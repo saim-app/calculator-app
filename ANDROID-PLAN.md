@@ -79,3 +79,34 @@ Important: this first transitional wrapper uses the same biometric-only Keystore
 ## Build workflow
 
 The GitHub Actions workflow is manual-only. Do not trigger it or create an APK unless the user explicitly asks.
+
+
+## Passcode wrapper prototype and tests (not connected to app screens)
+
+- Database schema version 4 supports multiple versioned key-wrapper records: biometric, PIN, pattern, or recovery wrapper types.
+- `VaultPasscodeWrapper.kt` contains PBKDF2-HMAC-SHA256 (600,000 iterations) and AES-256-GCM wrapper primitives with a fresh 128-bit salt and 96-bit IV.
+- The wrapper stores no PIN or pattern; it accepts a normalized passcode character array and wraps a 256-bit master key.
+- Four JUnit tests have been added for successful unwrap, wrong-passcode rejection, ciphertext tampering, and fresh salt/IV generation.
+- JUnit dependency is configured.
+- These are code and test sources only. The tests have NOT been run. The passcode wrapper is NOT integrated into a UI, retry limiter, recovery flow, or media encryption. A short PIN/pattern remains vulnerable to offline guessing if the wrapper database is extracted; PBKDF2 slows guessing but does not eliminate it.
+- The database schema and wrapper source are scaffolding; no master key is yet stored or used for existing media. Existing media encryption remains on the original Keystore key.
+
+## Required order agreed with the user
+
+1. Finish and review GitHub source changes on `android-native`.
+2. Only after the GitHub code work is complete, run code/build tests and resolve every build/test issue.
+3. Then install the test APK on the user's Redmi 13 and perform guided testing using disposable photos/videos only. Never use valuable/private originals during initial tests.
+4. Only after GitHub code and phone testing are complete, guide the user through PWA Builder. The user will operate PWA Builder on their own laptop, one step at a time with guidance.
+5. Google Play and AdMob remain later stages; do not start them during GitHub completion.
+
+Testing checklist (must be executed later, not merely documented):
+- Clean build and unit tests on GitHub Actions.
+- Fresh install, biometric unavailable, enrolled biometric, cancellation, wrong biometric.
+- Import valid image/video; app killed during import; low storage; duplicate selection.
+- Reopen app; metadata decrypt; GCM tamper; SHA mismatch; missing encrypted file.
+- Hide consent approve/cancel; unsupported document provider; URI missing/stale; Android Trash expiration.
+- Restore consent approve/cancel; restore after Trash expiration; duplicate media behavior.
+- App background/foreground and crash cleanup of plaintext previews.
+- Database upgrades from each supported prior schema version without data loss.
+- PIN/pattern/recovery wrappers, retry throttling, biometric enrollment changes, Keystore invalidation and recovery, after those features are actually implemented.
+- No real private media until all tests and security review pass.
