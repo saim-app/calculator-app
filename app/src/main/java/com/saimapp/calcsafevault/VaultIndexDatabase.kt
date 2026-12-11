@@ -267,9 +267,9 @@ internal class VaultIndexDatabase(context: Context) :
         require(entry.sourceFileName != entry.targetFileName) {
             "Migration source and target must be different files"
         }
-        require(entry.sourceFormatVersion > 0 && entry.targetFormatVersion > 0) {
-            "Migration format versions must be positive"
-        }
+        VaultMediaFormat.requireMigration(
+            entry.sourceFormatVersion, entry.targetFormatVersion
+        )
         require(entry.stage == VaultMigrationStage.PREPARED) {
             "A new migration must begin at PREPARED"
         }
