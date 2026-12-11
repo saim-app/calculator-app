@@ -166,3 +166,23 @@ Testing checklist (must be executed later, not merely documented):
 - CRITICAL: `VaultMediaCipherFactory` is not connected to `PrivateMediaStore`. Existing encrypted media still uses the legacy biometric Keystore key. No data has been migrated or re-encrypted.
 - The biometric manager, unlock coordinator, and media cipher factory have not been compiled or run. Their APIs and Android device behavior still require build and instrumented testing.
 - Before migrating media, implement a dual-format reader, transactional migration journal, crash recovery, backup/export guidance, and tests proving that recovery works before any legacy key or file is retired.
+
+## Source audit — 2026-12-11
+
+A read-only review of the current Android branch confirmed these integration boundaries:
+
+- The app module targets SDK 36, requires SDK 30+, and targets Java 17. The manual GitHub Actions workflow provisions Java 17 and Gradle 8.13. No build was triggered during this audit.
+- `VaultKeySetup`, `VaultKeyUnlocker`, `VaultBiometricKeyManager`, and `VaultMediaCipherFactory` are present as preparation code, but `MainActivity` still imports and previews media through the legacy `VaultKeyManager` cipher.
+- `PrivateMediaStore` still writes the legacy media format. It does not record a media-format version or use the VMK cipher factory.
+- The SQLite index is currently schema version 5. It stores encrypted metadata and wrapper/attempt records, but has no migration journal for crash-safe conversion of media files.
+- Existing JVM tests cover wrapper/cipher primitives and throttle thresholds, but have not been run. Database upgrade tests and Android/Keystore instrumentation tests are still missing.
+- The current preview path authenticates/decrypts and checks SHA-256 before showing a file. Startup cleanup removes stale preview files, but crash/power-loss cleanup still needs device testing.
+- No source files or app behavior were changed by this audit.
+
+### Next safe implementation sequence
+
+1. Add a versioned SQLite migration journal and tests without changing the active media format.
+2. Add a dual-format media reader that can still read every legacy file.
+3. Implement copy → authenticated verification → database switch → old-file cleanup as recoverable journal stages.
+4. Add crash/restart and old-database fixture tests before enabling any migration.
+5. Only then connect VMK encryption to new imports and the UI.
