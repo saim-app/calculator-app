@@ -40,8 +40,9 @@ internal class PrivateMediaStore(context: Context) {
         source: Uri,
         sourceMediaUri: Uri?,
         resolver: ContentResolver,
-        cipher: Cipher
+        session: VaultMediaCipherSession
     ): Item {
+        val cipher = session.cipher
         val name = queryDisplayName(source, resolver)
         val mime = resolver.getType(source) ?: "application/octet-stream"
         val id = UUID.randomUUID().toString()
@@ -74,7 +75,7 @@ internal class PrivateMediaStore(context: Context) {
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             val item = Item(
-                id, name, mime, iv, VaultMediaFormat.LEGACY_FORMAT_VERSION,
+                id, name, mime, iv, session.formatVersion,
                 destination, hash, createdAt, safeMediaUri, false, false
             )
             index.save(item.id, encodeMetadata(item), item.encryptedFile.name, item.createdAt)
@@ -164,7 +165,13 @@ internal class PrivateMediaStore(context: Context) {
      * Decrypts into a temporary app-private file, validates the GCM tag and
      * compares the plaintext SHA-256 before making the preview file available.
      */
-    fun decryptAndVerifyToCache(item: Item, cacheDir: File, cipher: Cipher): File {
+    fun decryptAndVerifyToCache(item: Item, cacheDir: File, session: VaultMediaCipherSession): File {
+        session.requireMatches(item.mediaFormatVersion)
+        val cipher = session.cipher
+        val cipherIv = cipher.iv ?: error("Media cipher has no IV")
+        require(MessageDigest.isEqual(cipherIv, item.iv)) {
+            "Media cipher IV does not match the saved media record"
+        }
         val partial = File(cacheDir, "vault-preview-" + item.id + ".partial")
         val verified = File(cacheDir, "vault-preview-" + item.id)
         val digest = MessageDigest.getInstance("SHA-256")
