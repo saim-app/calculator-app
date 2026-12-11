@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Stores only an encrypted metadata blob and an opaque encrypted-media filename. */
 internal class VaultIndexDatabase(context: Context) :
-    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 5) {
+    SQLiteOpenHelper(context, "calcsafe_vault_index.db", null, 6) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -21,6 +21,7 @@ internal class VaultIndexDatabase(context: Context) :
         """.trimIndent())
         createKeyWrapperTable(db)
         createAttemptTable(db)
+        createMigrationJournalTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -28,6 +29,23 @@ internal class VaultIndexDatabase(context: Context) :
         if (oldVersion < 3) createLegacyKeyWrapperTable(db)
         if (oldVersion < 4) migrateKeyWrapperTable(db)
         if (oldVersion < 5) createAttemptTable(db)
+        if (oldVersion < 6) createMigrationJournalTable(db)
+    }
+
+    private fun createMigrationJournalTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS vault_media_migrations (
+                media_id TEXT PRIMARY KEY NOT NULL,
+                source_file_name TEXT NOT NULL,
+                target_file_name TEXT NOT NULL,
+                source_format_version INTEGER NOT NULL,
+                target_format_version INTEGER NOT NULL,
+                stage TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                last_error TEXT
+            )
+        """.trimIndent())
     }
 
     private fun createAttemptTable(db: SQLiteDatabase) {
@@ -237,6 +255,131 @@ internal class VaultIndexDatabase(context: Context) :
         return result
     }
 
+    /**
+     * Starts a recoverable file migration record. The caller must keep the source
+     * file untouched until the journal reaches SOURCE_REMOVED.
+     */
+    fun beginMediaMigration(entry: StoredMediaMigration) {
+        require(entry.mediaId.isNotBlank()) { "Migration media ID is required" }
+        require(entry.sourceFileName.isNotBlank() && entry.targetFileName.isNotBlank()) {
+            "Migration file names are required"
+        }
+        require(entry.sourceFileName != entry.targetFileName) {
+            "Migration source and target must be different files"
+        }
+        require(entry.sourceFormatVersion > 0 && entry.targetFormatVersion > 0) {
+            "Migration format versions must be positive"
+        }
+        require(entry.stage == VaultMigrationStage.PREPARED) {
+            "A new migration must begin at PREPARED"
+        }
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("media_id", entry.mediaId)
+            put("source_file_name", entry.sourceFileName)
+            put("target_file_name", entry.targetFileName)
+            put("source_format_version", entry.sourceFormatVersion)
+            put("target_format_version", entry.targetFormatVersion)
+            put("stage", entry.stage)
+            put("created_at", now)
+            put("updated_at", now)
+            putNull("last_error")
+        }
+        writableDatabase.insertOrThrow("vault_media_migrations", null, values)
+    }
+
+    /** Advances exactly one stage; skipped or backward transitions are rejected. */
+    fun advanceMediaMigration(mediaId: String, nextStage: String) {
+        require(VaultMigrationStage.isKnown(nextStage)) { "Unknown migration stage" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val currentStage = db.query(
+                "vault_media_migrations", arrayOf("stage"),
+                "media_id = ?", arrayOf(mediaId), null, null, null
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "Migration journal entry not found" }
+                cursor.getString(0)
+            }
+            check(VaultMigrationStage.next(currentStage) == nextStage) {
+                "Invalid migration stage transition: $currentStage -> $nextStage"
+            }
+            val values = ContentValues().apply {
+                put("stage", nextStage)
+                put("updated_at", System.currentTimeMillis())
+                putNull("last_error")
+            }
+            check(db.update(
+                "vault_media_migrations", values, "media_id = ?", arrayOf(mediaId)
+            ) == 1) { "Migration journal could not be updated" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Records an error without changing the last safely completed stage. */
+    fun recordMediaMigrationError(mediaId: String, message: String) {
+        require(message.isNotBlank()) { "Migration error message is required" }
+        val values = ContentValues().apply {
+            put("last_error", message.take(1000))
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(writableDatabase.update(
+            "vault_media_migrations", values, "media_id = ?", arrayOf(mediaId)
+        ) == 1) { "Migration journal entry not found" }
+    }
+
+    fun readMediaMigrations(): List<StoredMediaMigration> {
+        val result = mutableListOf<StoredMediaMigration>()
+        readableDatabase.query(
+            "vault_media_migrations",
+            arrayOf("media_id", "source_file_name", "target_file_name",
+                "source_format_version", "target_format_version", "stage",
+                "created_at", "updated_at", "last_error"),
+            null, null, null, null, "created_at ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += StoredMediaMigration(
+                    mediaId = cursor.getString(0),
+                    sourceFileName = cursor.getString(1),
+                    targetFileName = cursor.getString(2),
+                    sourceFormatVersion = cursor.getInt(3),
+                    targetFormatVersion = cursor.getInt(4),
+                    stage = cursor.getString(5),
+                    createdAt = cursor.getLong(6),
+                    updatedAt = cursor.getLong(7),
+                    lastError = cursor.getString(8)
+                )
+            }
+        }
+        return result
+    }
+
+    /** Journal rows may be removed only after the old source file is removed. */
+    fun completeMediaMigration(mediaId: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val stage = db.query(
+                "vault_media_migrations", arrayOf("stage"),
+                "media_id = ?", arrayOf(mediaId), null, null, null
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "Migration journal entry not found" }
+                cursor.getString(0)
+            }
+            check(stage == VaultMigrationStage.SOURCE_REMOVED) {
+                "Cannot clear a migration journal before source cleanup"
+            }
+            check(db.delete(
+                "vault_media_migrations", "media_id = ?", arrayOf(mediaId)
+            ) == 1) { "Migration journal entry could not be removed" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun updateMetadataBlob(id: String, metadataBlob: String): Int {
         val values = ContentValues().apply { put("metadata_blob", metadataBlob) }
         return writableDatabase.update("vault_media", values, "id = ?", arrayOf(id))
@@ -265,4 +408,37 @@ internal data class StoredMasterKeyWrapper(
 internal data class UnlockAttemptState(
     val failureCount: Int,
     val lockedUntilMillis: Long
+)
+
+
+/** Ordered states for a future copy/verify/switch/cleanup migration worker. */
+internal object VaultMigrationStage {
+    const val PREPARED = "PREPARED"
+    const val TARGET_WRITTEN = "TARGET_WRITTEN"
+    const val TARGET_VERIFIED = "TARGET_VERIFIED"
+    const val INDEX_SWITCHED = "INDEX_SWITCHED"
+    const val SOURCE_REMOVED = "SOURCE_REMOVED"
+
+    private val ordered = listOf(
+        PREPARED, TARGET_WRITTEN, TARGET_VERIFIED, INDEX_SWITCHED, SOURCE_REMOVED
+    )
+
+    fun isKnown(stage: String): Boolean = stage in ordered
+
+    fun next(current: String): String? {
+        val index = ordered.indexOf(current)
+        return if (index >= 0 && index < ordered.lastIndex) ordered[index + 1] else null
+    }
+}
+
+internal data class StoredMediaMigration(
+    val mediaId: String,
+    val sourceFileName: String,
+    val targetFileName: String,
+    val sourceFormatVersion: Int,
+    val targetFormatVersion: Int,
+    val stage: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastError: String?
 )
