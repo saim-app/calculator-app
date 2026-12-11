@@ -438,7 +438,7 @@ internal data class StoredMediaMigration(
     val sourceFormatVersion: Int,
     val targetFormatVersion: Int,
     val stage: String,
-    val createdAt: Long,
-    val updatedAt: Long,
-    val lastError: String?
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val lastError: String? = null
 )
