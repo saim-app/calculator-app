@@ -27,6 +27,7 @@ internal class PrivateMediaStore(context: Context) {
         val displayName: String,
         val mimeType: String,
         val iv: ByteArray,
+        val mediaFormatVersion: Int,
         val encryptedFile: File,
         val sha256: String,
         val createdAt: Long,
@@ -72,7 +73,10 @@ internal class PrivateMediaStore(context: Context) {
                 }
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            val item = Item(id, name, mime, iv, destination, hash, createdAt, safeMediaUri, false, false)
+            val item = Item(
+                id, name, mime, iv, VaultMediaFormat.LEGACY_FORMAT_VERSION,
+                destination, hash, createdAt, safeMediaUri, false, false
+            )
             index.save(item.id, encodeMetadata(item), item.encryptedFile.name, item.createdAt)
             return item
         } catch (error: Exception) {
@@ -99,6 +103,9 @@ internal class PrivateMediaStore(context: Context) {
             metadata.getString("displayName"),
             metadata.getString("mimeType"),
             Base64.decode(metadata.getString("ivBase64"), Base64.NO_WRAP),
+            VaultMediaFormat.requireSupported(metadata.optInt(
+                "mediaFormatVersion", VaultMediaFormat.LEGACY_FORMAT_VERSION
+            )),
             encryptedFile,
             metadata.getString("sha256"),
             createdAt,
@@ -115,6 +122,7 @@ internal class PrivateMediaStore(context: Context) {
             .put("displayName", item.displayName)
             .put("mimeType", item.mimeType)
             .put("ivBase64", Base64.encodeToString(item.iv, Base64.NO_WRAP))
+            .put("mediaFormatVersion", item.mediaFormatVersion)
             .put("sha256", item.sha256)
             .put("sourceMediaUri", item.sourceMediaUri ?: JSONObject.NULL)
             .put("integrityVerified", item.integrityVerified)
