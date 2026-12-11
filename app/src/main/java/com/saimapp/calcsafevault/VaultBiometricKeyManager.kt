@@ -51,14 +51,22 @@ internal object VaultBiometricKeyManager {
             init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         }
 
-    fun createUnwrapCipher(iv: ByteArray): Cipher =
-        Cipher.getInstance(TRANSFORMATION).apply {
+    fun createUnwrapCipher(iv: ByteArray): Cipher {
+        require(iv.size == 12) { "Expected a 96-bit GCM IV" }
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        check(keyStore.containsAlias(KEY_ALIAS)) {
+            "Biometric wrapper key is missing; use the offline recovery code"
+        }
+        val key = keyStore.getKey(KEY_ALIAS, null)
+            ?: error("Biometric wrapper key is unavailable; use offline recovery")
+        return Cipher.getInstance(TRANSFORMATION).apply {
             init(
                 Cipher.DECRYPT_MODE,
-                getOrCreateKey(),
+                key,
                 javax.crypto.spec.GCMParameterSpec(128, iv)
             )
         }
+    }
 
     fun isKeyPresent(): Boolean {
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
