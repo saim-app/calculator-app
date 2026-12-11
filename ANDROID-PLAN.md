@@ -154,3 +154,15 @@ Testing checklist (must be executed later, not merely documented):
 
 - The version-3 legacy key-wrapper table schema is explicitly recreated for older database versions before the version-3-to-4 table migration runs. This fixes the upgrade path for databases upgrading from earlier schema versions.
 - Schema upgrades still need instrumentation tests using real old database fixtures; no migration test has been run yet.
+
+
+## Dedicated biometric wrapper and VMK media-cipher preparation (not yet active)
+
+- Added `VaultBiometricKeyManager.kt` with a dedicated Android Keystore AES-256-GCM key alias for wrapping the VMK. It is separate from the legacy media encryption key.
+- Biometric unwrap now refuses to silently generate a replacement Keystore key if the original alias is missing. The user must use offline recovery; a recovery/re-enrollment screen is not implemented.
+- `VaultKeyUnlocker.createBiometricUnwrapCipher()` prepares the decrypt Cipher from the stored VMK envelope IV for use with BiometricPrompt CryptoObject.
+- Added `VaultMediaCipherFactory.kt` to define a versioned AES-256-GCM media format using the VMK, a fresh 96-bit IV, and version-bound AAD.
+- Added four JVM unit-test cases for VMK media round-trip, ciphertext tampering, wrong-key rejection, and unique IVs.
+- CRITICAL: `VaultMediaCipherFactory` is not connected to `PrivateMediaStore`. Existing encrypted media still uses the legacy biometric Keystore key. No data has been migrated or re-encrypted.
+- The biometric manager, unlock coordinator, and media cipher factory have not been compiled or run. Their APIs and Android device behavior still require build and instrumented testing.
+- Before migrating media, implement a dual-format reader, transactional migration journal, crash recovery, backup/export guidance, and tests proving that recovery works before any legacy key or file is retired.
