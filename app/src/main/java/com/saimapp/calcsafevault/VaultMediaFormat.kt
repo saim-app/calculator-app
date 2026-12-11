@@ -14,4 +14,13 @@ internal object VaultMediaFormat {
         }
         return version
     }
+
+    /** Validate a migration edge while allowing legacy format 0 as its source. */
+    fun requireMigration(sourceVersion: Int, targetVersion: Int) {
+        requireSupported(sourceVersion)
+        requireSupported(targetVersion)
+        require(sourceVersion != targetVersion) {
+            "Migration source and target formats must be different"
+        }
+    }
 }
