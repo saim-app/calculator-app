@@ -236,7 +236,7 @@ class MainActivity : FragmentActivity() {
                     }
                     try {
                         val mediaUri = try { MediaStore.getMediaUri(this@MainActivity, uri) } catch (_: Exception) { null }
-                        privateMediaStore.importEncrypted(uri, mediaUri, contentResolver, authorizedCipher)
+                        privateMediaStore.importEncrypted(uri, mediaUri, contentResolver, VaultMediaCipherSession.legacy(authorizedCipher))
                         statusText.text = "Encrypted copy saved. Original file was NOT changed."
                         refreshSavedItems()
                     } catch (error: Exception) {
@@ -296,7 +296,7 @@ class MainActivity : FragmentActivity() {
                     try {
                         clearPreview()
                         val file = privateMediaStore.decryptAndVerifyToCache(
-                            selected, cacheDir, authorizedCipher
+                            selected, cacheDir, VaultMediaCipherSession.legacy(authorizedCipher)
                         )
                         privateMediaStore.markIntegrityVerified(selected)
                         previewFile = file
@@ -367,7 +367,7 @@ class MainActivity : FragmentActivity() {
                     }
                     var temp: File? = null
                     try {
-                        temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, authorizedCipher)
+                        temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, VaultMediaCipherSession.legacy(authorizedCipher))
                         privateMediaStore.markIntegrityVerified(item)
                         check(temp.delete()) {
                             "Could not clear the temporary plaintext verification file. Original was not changed."
