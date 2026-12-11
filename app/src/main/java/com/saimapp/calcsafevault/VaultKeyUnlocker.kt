@@ -54,6 +54,18 @@ internal class VaultKeyUnlocker(
         return VaultRecoveryWrapper.unwrap(recoveryCode, record.wrappedMasterKey)
     }
 
+    /**
+     * Prepare the decrypt Cipher to pass into BiometricPrompt.CryptoObject.
+     * After authentication, pass result.cryptoObject.cipher to unlockWithBiometric.
+     */
+    fun createBiometricUnwrapCipher(): Cipher {
+        val record = database.readMasterKeyWrappers()
+            .firstOrNull { it.wrapperId == "biometric-v1" }
+            ?: error("Biometric unlock has not been configured")
+        val iv = VaultMasterKey.envelopeIv(record.wrappedMasterKey)
+        return VaultBiometricKeyManager.createUnwrapCipher(iv)
+    }
+
     /** Supply only a Cipher returned by a successful biometric CryptoObject prompt. */
     fun unlockWithBiometric(authenticatedCipher: Cipher): ByteArray {
         val record = database.readMasterKeyWrappers()
