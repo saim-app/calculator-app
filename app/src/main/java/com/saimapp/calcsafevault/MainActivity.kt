@@ -137,9 +137,7 @@ class MainActivity : FragmentActivity() {
      */
     private fun removeStalePlaintextPreviews() {
         cacheDir.listFiles()?.forEach { file ->
-            if (file.name.startsWith("vault-preview-") &&
-                (file.name.endsWith(".partial") || !file.name.endsWith(".bin"))
-            ) {
+            if (file.name.startsWith("vault-preview-")) {
                 try { file.delete() } catch (_: Exception) { }
             }
         }
