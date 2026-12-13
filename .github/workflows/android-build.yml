@@ -8,6 +8,7 @@ on:
       - '**/*.kt'
       - '**/*.kts'
       - 'gradle/**'
+      - 'gradle.properties'
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 
