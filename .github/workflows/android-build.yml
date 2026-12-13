@@ -1,4 +1,4 @@
-name: Android unit tests
+name: Android tests and APK build
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  unit-tests:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -42,3 +42,14 @@ jobs:
 
       - name: Run Android unit tests
         run: gradle :app:testDebugUnitTest
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalcSafeVault-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
