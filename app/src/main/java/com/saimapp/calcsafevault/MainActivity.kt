@@ -88,6 +88,15 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // First launch must complete the new master-key setup before Vault access.
+        val keyDatabase = VaultIndexDatabase(this)
+        if (keyDatabase.readMasterKeyWrappers().isEmpty()) {
+            startActivity(Intent(this, VaultSetupActivity::class.java))
+            finish()
+            return
+        }
+
         privateMediaStore = PrivateMediaStore(this)
         removeStalePlaintextPreviews()
 
