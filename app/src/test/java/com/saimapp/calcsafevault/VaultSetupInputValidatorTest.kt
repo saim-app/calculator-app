@@ -1,15 +1,12 @@
 package com.saimapp.calcsafevault
 
-import org.junit.Assert.assertDoesNotThrow
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class VaultSetupInputValidatorTest {
     @Test
     fun acceptsMatchingSixDigitPin() {
-        assertDoesNotThrow {
-            VaultSetupInputValidator.validatePin("123456", "123456")
-        }
+        VaultSetupInputValidator.validatePin("123456", "123456")
     }
 
     @Test
@@ -31,12 +28,8 @@ class VaultSetupInputValidatorTest {
 
     @Test
     fun acceptsMatchingPatternWithFourToNineDistinctPoints() {
-        assertDoesNotThrow {
-            VaultSetupInputValidator.validatePattern("1234", "1234")
-        }
-        assertDoesNotThrow {
-            VaultSetupInputValidator.validatePattern("123456789", "123456789")
-        }
+        VaultSetupInputValidator.validatePattern("1234", "1234")
+        VaultSetupInputValidator.validatePattern("123456789", "123456789")
     }
 
     @Test
