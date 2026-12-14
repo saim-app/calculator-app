@@ -261,8 +261,8 @@ class VaultSetupActivity : FragmentActivity() {
                     status.text = "Could not prepare Vault setup: ${error.message}. No key wrappers were saved."
                 }
             } finally {
-                normalizedPin.fill('\\u0000')
-                pattern.fill('\\u0000')
+                normalizedPin.fill(0.toChar())
+                pattern.fill(0.toChar())
             }
         }
     }
