@@ -35,6 +35,7 @@ class VaultSetupActivity : FragmentActivity() {
     private val secondPattern = StringBuilder()
     private var collectingConfirmation = false
     private var pendingSetup: VaultKeySetup.PendingSetup? = null
+    private var isSavingRecovery = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -268,23 +269,40 @@ class VaultSetupActivity : FragmentActivity() {
     }
 
     private fun confirmAndSave() {
+        if (isSavingRecovery) return
         val setup = pendingSetup ?: run {
             status.text = "Setup session expired. Please restart setup."
             return
         }
-        try {
-            setup.confirmRecoveryCodeAndSave(recoveryConfirm.text.toString(), database)
-            pendingSetup = null
-            status.text = "Vault security setup saved. PIN, pattern, fingerprint wrapper, and recovery code are configured. Media encryption is not switched over yet."
-            recoveryConfirm.isEnabled = false
-            (recoveryConfirm.tag as Button).isEnabled = false
-            val done = Button(this).apply {
-                text = "Continue"
-                setOnClickListener { openMainScreen() }
+        val confirmation = recoveryConfirm.text.toString()
+        isSavingRecovery = true
+        recoveryConfirm.isEnabled = false
+        (recoveryConfirm.tag as Button).isEnabled = false
+        status.text = "Checking your recovery code and saving secure setup. Please wait..."
+
+        setupExecutor.execute {
+            try {
+                setup.confirmRecoveryCodeAndSave(confirmation, database)
+                runOnUiThread {
+                    pendingSetup = null
+                    isSavingRecovery = false
+                    status.text = "Vault security setup saved. PIN, pattern, fingerprint wrapper, and recovery code are configured. Media encryption is not switched over yet."
+                    recoveryConfirm.isEnabled = false
+                    (recoveryConfirm.tag as Button).isEnabled = false
+                    val done = Button(this).apply {
+                        text = "Continue"
+                        setOnClickListener { openMainScreen() }
+                    }
+                    (recoveryConfirm.parent as LinearLayout).addView(done)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    isSavingRecovery = false
+                    recoveryConfirm.isEnabled = true
+                    (recoveryConfirm.tag as Button).isEnabled = true
+                    status.text = "Recovery code did not match or setup could not be saved: ${error.message}"
+                }
             }
-            (recoveryConfirm.parent as LinearLayout).addView(done)
-        } catch (error: Exception) {
-            status.text = "Recovery code did not match or setup could not be saved: ${error.message}"
         }
     }
 
