@@ -16,6 +16,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import javax.crypto.Cipher
+import java.util.concurrent.Executors
 
 /**
  * First-run setup only. No media import or legacy media-key operation is exposed here.
@@ -230,24 +231,39 @@ class VaultSetupActivity : FragmentActivity() {
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
+    private val setupExecutor = Executors.newSingleThreadExecutor()
+
     private fun prepareRecoveryStep(authenticatedCipher: Cipher) {
-        try {
-            pendingSetup = VaultKeySetup.prepareInitialWrappers(
-                VaultSetupInputValidator.normalizePin(pin.text.toString()).toCharArray(),
-                firstPattern.toString().toCharArray(),
-                authenticatedCipher,
-                database
-            )
-            val setup = pendingSetup ?: error("Setup could not be prepared")
-            recoveryConfirm.visibility = View.VISIBLE
-            (recoveryConfirm.tag as Button).visibility = View.VISIBLE
-            status.text = "IMPORTANT: write down this recovery code and keep it somewhere private and safe. It is shown only during setup.\n\n${setup.recoveryCodeForOneTimeDisplay}\n\nEnter it below to confirm. Do not share it with anyone."
-            pin.text.clear()
-            pinConfirm.text.clear()
-            firstPattern.clear()
-            secondPattern.clear()
-        } catch (error: Exception) {
-            status.text = "Could not prepare Vault setup: ${error.message}. No key wrappers were saved."
+        status.text = "Preparing your secure recovery code. Please wait..."
+        val normalizedPin = VaultSetupInputValidator.normalizePin(pin.text.toString()).toCharArray()
+        val pattern = firstPattern.toString().toCharArray()
+
+        setupExecutor.execute {
+            try {
+                val setup = VaultKeySetup.prepareInitialWrappers(
+                    normalizedPin,
+                    pattern,
+                    authenticatedCipher,
+                    database
+                )
+                runOnUiThread {
+                    pendingSetup = setup
+                    recoveryConfirm.visibility = View.VISIBLE
+                    (recoveryConfirm.tag as Button).visibility = View.VISIBLE
+                    status.text = "IMPORTANT: write down this recovery code and keep it somewhere private and safe. It is shown only during setup.\n\n${setup.recoveryCodeForOneTimeDisplay}\n\nEnter it below to confirm. Do not share it with anyone."
+                    pin.text.clear()
+                    pinConfirm.text.clear()
+                    firstPattern.clear()
+                    secondPattern.clear()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    status.text = "Could not prepare Vault setup: ${error.message}. No key wrappers were saved."
+                }
+            } finally {
+                normalizedPin.fill('\\u0000')
+                pattern.fill('\\u0000')
+            }
         }
     }
 
