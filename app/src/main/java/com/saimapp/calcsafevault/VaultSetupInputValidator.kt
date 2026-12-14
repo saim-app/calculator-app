@@ -2,11 +2,21 @@ package com.saimapp.calcsafevault
 
 /** Input rules shared by the setup screen and local unit tests. */
 internal object VaultSetupInputValidator {
+    /** Convert decimal digits from any numeral script to ASCII before validation/storage. */
+    fun normalizePin(value: String): String = buildString {
+        value.forEach { character ->
+            val digit = Character.digit(character, 10)
+            append(if (digit in 0..9) ('0'.code + digit).toChar() else character)
+        }
+    }
+
     fun validatePin(pin: String, confirmation: String) {
-        require(pin.matches(Regex("[0-9]{6}"))) {
+        val normalizedPin = normalizePin(pin)
+        val normalizedConfirmation = normalizePin(confirmation)
+        require(normalizedPin.matches(Regex("[0-9]{6}"))) {
             "PIN must contain exactly 6 digits."
         }
-        require(pin == confirmation) {
+        require(normalizedPin == normalizedConfirmation) {
             "PIN confirmation does not match."
         }
     }
