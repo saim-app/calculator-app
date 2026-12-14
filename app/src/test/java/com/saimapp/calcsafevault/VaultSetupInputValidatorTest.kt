@@ -20,6 +20,16 @@ class VaultSetupInputValidatorTest {
     }
 
     @Test
+    fun acceptsMatchingDigitsWrittenWithDifferentNumeralScripts() {
+        VaultSetupInputValidator.validatePin("123456", "۱۲۳۴۵۶")
+    }
+
+    @Test
+    fun normalizesDigitsBeforePinStorage() {
+        org.junit.Assert.assertEquals("123456", VaultSetupInputValidator.normalizePin("۱۲۳۴۵۶"))
+    }
+
+    @Test
     fun rejectsMismatchedPinConfirmation() {
         assertThrows(IllegalArgumentException::class.java) {
             VaultSetupInputValidator.validatePin("123456", "123457")
