@@ -2,6 +2,8 @@ package com.saimapp.calcsafevault
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -24,6 +26,7 @@ class VaultSetupActivity : FragmentActivity() {
     private lateinit var status: TextView
     private lateinit var pin: EditText
     private lateinit var pinConfirm: EditText
+    private lateinit var pinMatchStatus: TextView
     private lateinit var patternLabel: TextView
     private lateinit var patternConfirmLabel: TextView
     private lateinit var recoveryConfirm: EditText
@@ -62,6 +65,19 @@ class VaultSetupActivity : FragmentActivity() {
             hint = "Confirm 6-digit PIN"
             inputType = 2
         }
+        pinMatchStatus = TextView(this).apply {
+            text = "Enter the same six digits in both PIN boxes."
+            textSize = 13f
+        }
+        val pinWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updatePinMatchStatus()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        }
+        pin.addTextChangedListener(pinWatcher)
+        pinConfirm.addTextChangedListener(pinWatcher)
         patternLabel = TextView(this).apply {
             text = "Create pattern: tap 4–9 different points in order"
             setPadding(0, 18, 0, 6)
@@ -106,6 +122,7 @@ class VaultSetupActivity : FragmentActivity() {
         root.addView(TextView(this).apply { text = "PIN" })
         root.addView(pin)
         root.addView(pinConfirm)
+        root.addView(pinMatchStatus)
         root.addView(patternLabel)
         root.addView(firstGrid)
         root.addView(patternConfirmLabel)
@@ -116,6 +133,16 @@ class VaultSetupActivity : FragmentActivity() {
         root.addView(confirmRecovery)
         root.addView(status)
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun updatePinMatchStatus() {
+        val first = VaultSetupInputValidator.normalizePin(pin.text.toString())
+        val second = VaultSetupInputValidator.normalizePin(pinConfirm.text.toString())
+        pinMatchStatus.text = when {
+            first.length < 6 || second.length < 6 -> "Enter six digits in both PIN boxes."
+            first == second -> "PINs match."
+            else -> "PINs do not match. Check both boxes."
+        }
     }
 
     private fun createPatternGrid(isConfirmation: Boolean): GridLayout {
@@ -206,7 +233,7 @@ class VaultSetupActivity : FragmentActivity() {
     private fun prepareRecoveryStep(authenticatedCipher: Cipher) {
         try {
             pendingSetup = VaultKeySetup.prepareInitialWrappers(
-                pin.text.toString().toCharArray(),
+                VaultSetupInputValidator.normalizePin(pin.text.toString()).toCharArray(),
                 firstPattern.toString().toCharArray(),
                 authenticatedCipher,
                 database
