@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.GridLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
@@ -228,9 +229,12 @@ class MainActivity : FragmentActivity() {
     ) {
         AlertDialog.Builder(this)
             .setTitle("Unlock CalcSafe Vault")
-            .setItems(arrayOf("Use 6-digit PIN", "Use fingerprint")) { _, which ->
-                if (which == 0) authenticateMasterKeyWithPin(subtitle, onAuthenticated, onCancelled)
-                else authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
+            .setItems(arrayOf("Use 6-digit PIN", "Use pattern", "Use fingerprint")) { _, which ->
+                when (which) {
+                    0 -> authenticateMasterKeyWithPin(subtitle, onAuthenticated, onCancelled)
+                    1 -> authenticateMasterKeyWithPattern(subtitle, onAuthenticated, onCancelled)
+                    else -> authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
+                }
             }
             .setOnCancelListener { onCancelled("Unlock cancelled.") }
             .show()
@@ -291,6 +295,121 @@ class MainActivity : FragmentActivity() {
                             pinInput.isEnabled = true
                             pinInput.text.clear()
                             statusText.text = "PIN was not accepted. Please try again. ${failure?.message ?: ""}"
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun authenticateMasterKeyWithPattern(
+        subtitle: String,
+        onAuthenticated: (ByteArray) -> Unit,
+        onCancelled: (String) -> Unit
+    ) {
+        val selectedPoints = StringBuilder()
+        val selectionText = TextView(this).apply {
+            text = "Tap 4–9 different points in the same order used during setup."
+            textSize = 15f
+            setPadding(8, 12, 8, 16)
+        }
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            rowCount = 3
+            useDefaultMargins = true
+        }
+        val pointButtons = (1..9).map { point ->
+            Button(this).apply {
+                text = point.toString()
+                textSize = 20f
+                setOnClickListener {
+                    if (selectedPoints.contains(point.toString())) {
+                        selectionText.text = "Each point can be selected only once. Clear to start again."
+                    } else if (selectedPoints.length >= 9) {
+                        selectionText.text = "All 9 points are selected."
+                    } else {
+                        selectedPoints.append(point)
+                        selectionText.text = "Selected points: " + "• ".repeat(selectedPoints.length)
+                    }
+                }
+            }
+        }
+        pointButtons.forEach { pointButton ->
+            val params = GridLayout.LayoutParams().apply {
+                width = 0
+                height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            }
+            pointButton.layoutParams = params
+            grid.addView(pointButton)
+        }
+        val clearButton = Button(this).apply {
+            text = "Clear pattern"
+            setOnClickListener {
+                selectedPoints.clear()
+                selectionText.text = "Pattern cleared. Tap 4–9 different points."
+            }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 8, 20, 8)
+            addView(selectionText)
+            addView(grid)
+            addView(clearButton)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Vault pattern")
+            .setMessage(subtitle)
+            .setView(content)
+            .setNegativeButton("Cancel") { _, _ -> onCancelled("Pattern unlock cancelled.") }
+            .setPositiveButton("Unlock", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val patternValue = selectedPoints.toString()
+                try {
+                    VaultSetupInputValidator.validatePattern(patternValue, patternValue)
+                } catch (error: IllegalArgumentException) {
+                    selectionText.text = error.message ?: "Enter a valid pattern."
+                    return@setOnClickListener
+                }
+
+                val pattern = patternValue.toCharArray()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                pointButtons.forEach { it.isEnabled = false }
+                clearButton.isEnabled = false
+                statusText.text = "Checking pattern securely. Please wait..."
+                unlockExecutor.execute {
+                    var masterKey: ByteArray? = null
+                    var failure: Exception? = null
+                    try {
+                        masterKey = VaultKeyUnlocker(VaultIndexDatabase(this)).unlockWithPattern(pattern)
+                    } catch (error: Exception) {
+                        failure = error
+                    } finally {
+                        pattern.fill('\\u0000')
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            masterKey?.fill(0)
+                            return@runOnUiThread
+                        }
+                        if (masterKey != null) {
+                            dialog.dismiss()
+                            try {
+                                onAuthenticated(masterKey)
+                            } finally {
+                                masterKey.fill(0)
+                            }
+                        } else {
+                            selectedPoints.clear()
+                            selectionText.text = "Pattern was not accepted. Please try again."
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            pointButtons.forEach { it.isEnabled = true }
+                            clearButton.isEnabled = true
+                            statusText.text = "Pattern was not accepted. Please try again. ${failure?.message ?: ""}"
                         }
                     }
                 }
