@@ -389,7 +389,7 @@ class MainActivity : FragmentActivity() {
                     } catch (error: Exception) {
                         failure = error
                     } finally {
-                        pattern.fill('\\u0000')
+                        pattern.fill('\u0000')
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) {
