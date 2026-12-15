@@ -229,11 +229,12 @@ class MainActivity : FragmentActivity() {
     ) {
         AlertDialog.Builder(this)
             .setTitle("Unlock CalcSafe Vault")
-            .setItems(arrayOf("Use 6-digit PIN", "Use pattern", "Use fingerprint")) { _, which ->
+            .setItems(arrayOf("Use 6-digit PIN", "Use pattern", "Use fingerprint", "Use recovery code")) { _, which ->
                 when (which) {
                     0 -> authenticateMasterKeyWithPin(subtitle, onAuthenticated, onCancelled)
                     1 -> authenticateMasterKeyWithPattern(subtitle, onAuthenticated, onCancelled)
-                    else -> authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
+                    2 -> authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
+                    else -> authenticateMasterKeyWithRecoveryCode(subtitle, onAuthenticated, onCancelled)
                 }
             }
             .setOnCancelListener { onCancelled("Unlock cancelled.") }
@@ -410,6 +411,70 @@ class MainActivity : FragmentActivity() {
                             pointButtons.forEach { it.isEnabled = true }
                             clearButton.isEnabled = true
                             statusText.text = "Pattern was not accepted. Please try again. ${failure?.message ?: ""}"
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun authenticateMasterKeyWithRecoveryCode(
+        subtitle: String,
+        onAuthenticated: (ByteArray) -> Unit,
+        onCancelled: (String) -> Unit
+    ) {
+        val recoveryInput = EditText(this).apply {
+            hint = "Enter your saved recovery code"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Vault recovery")
+            .setMessage("$subtitle\\n\\nEnter the recovery code you saved during setup. Anyone with this code can unlock your Vault. Do not share it.")
+            .setView(recoveryInput)
+            .setNegativeButton("Cancel") { _, _ -> onCancelled("Recovery cancelled.") }
+            .setPositiveButton("Recover and unlock", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val recoveryCode = recoveryInput.text.toString().trim()
+                if (recoveryCode.isBlank()) {
+                    recoveryInput.error = "Enter your saved recovery code."
+                    return@setOnClickListener
+                }
+
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                recoveryInput.isEnabled = false
+                statusText.text = "Checking recovery code securely. Please wait..."
+                unlockExecutor.execute {
+                    var masterKey: ByteArray? = null
+                    var failure: Exception? = null
+                    try {
+                        masterKey = VaultKeyUnlocker(VaultIndexDatabase(this))
+                            .unlockWithRecoveryCode(recoveryCode)
+                    } catch (error: Exception) {
+                        failure = error
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            masterKey?.fill(0)
+                            return@runOnUiThread
+                        }
+                        if (masterKey != null) {
+                            dialog.dismiss()
+                            try {
+                                onAuthenticated(masterKey)
+                            } finally {
+                                masterKey.fill(0)
+                            }
+                        } else {
+                            recoveryInput.isEnabled = true
+                            recoveryInput.text.clear()
+                            recoveryInput.error = "Recovery code was not accepted. Check it and try again."
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            statusText.text = "Recovery failed. Your Vault data was not changed. ${failure?.message ?: ""}"
                         }
                     }
                 }
