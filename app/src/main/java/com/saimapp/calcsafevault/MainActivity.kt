@@ -1,6 +1,9 @@
 package com.saimapp.calcsafevault
 
 import android.content.Intent
+import android.app.AlertDialog
+import android.text.InputType
+import android.widget.EditText
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -35,6 +38,7 @@ class MainActivity : FragmentActivity() {
     private var previewBitmap: Bitmap? = null
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
+    private val unlockExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private val restoreMediaRequest = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -213,7 +217,89 @@ class MainActivity : FragmentActivity() {
      * Unlock the configured Vault master key through its biometric wrapper.
      * The returned key exists only for the duration of the callback.
      */
+    /**
+     * Offer the configured PIN or strong biometric to unwrap the same Vault
+     * master key used by the encrypted-media path. PIN derivation runs off the UI thread.
+     */
     private fun authenticateWithMasterKey(
+        subtitle: String,
+        onAuthenticated: (ByteArray) -> Unit,
+        onCancelled: (String) -> Unit
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("Unlock CalcSafe Vault")
+            .setItems(arrayOf("Use 6-digit PIN", "Use fingerprint")) { _, which ->
+                if (which == 0) authenticateMasterKeyWithPin(subtitle, onAuthenticated, onCancelled)
+                else authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
+            }
+            .setOnCancelListener { onCancelled("Unlock cancelled.") }
+            .show()
+    }
+
+    private fun authenticateMasterKeyWithPin(
+        subtitle: String,
+        onAuthenticated: (ByteArray) -> Unit,
+        onCancelled: (String) -> Unit
+    ) {
+        val pinInput = EditText(this).apply {
+            hint = "Enter your 6-digit PIN"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Vault PIN")
+            .setMessage(subtitle)
+            .setView(pinInput)
+            .setNegativeButton("Cancel") { _, _ -> onCancelled("PIN unlock cancelled.") }
+            .setPositiveButton("Unlock", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val pin = VaultSetupInputValidator.normalizePin(pinInput.text.toString()).toCharArray()
+                if (pin.size != 6 || pin.any { it !in '0'..'9' }) {
+                    pin.fill('\u0000')
+                    pinInput.error = "Enter exactly 6 digits."
+                    return@setOnClickListener
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                pinInput.isEnabled = false
+                statusText.text = "Checking PIN securely. Please wait..."
+                unlockExecutor.execute {
+                    var masterKey: ByteArray? = null
+                    var failure: Exception? = null
+                    try {
+                        masterKey = VaultKeyUnlocker(VaultIndexDatabase(this)).unlockWithPin(pin)
+                    } catch (error: Exception) {
+                        failure = error
+                    } finally {
+                        pin.fill('\u0000')
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            masterKey?.fill(0)
+                            return@runOnUiThread
+                        }
+                        if (masterKey != null) {
+                            dialog.dismiss()
+                            try {
+                                onAuthenticated(masterKey)
+                            } finally {
+                                masterKey.fill(0)
+                            }
+                        } else {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            pinInput.isEnabled = true
+                            pinInput.text.clear()
+                            statusText.text = "PIN was not accepted. Please try again. ${failure?.message ?: ""}"
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun authenticateMasterKeyWithBiometric(
         subtitle: String,
         onAuthenticated: (ByteArray) -> Unit,
         onCancelled: (String) -> Unit
