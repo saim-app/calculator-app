@@ -209,54 +209,56 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun authenticateForImport() {
+    /**
+     * Unlock the configured Vault master key through its biometric wrapper.
+     * The returned key exists only for the duration of the callback.
+     */
+    private fun authenticateWithMasterKey(
+        subtitle: String,
+        onAuthenticated: (ByteArray) -> Unit,
+        onCancelled: (String) -> Unit
+    ) {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            statusText.text = "A strong fingerprint/biometric is not available or enrolled. No file was imported."
-            selectedUri = null
+            onCancelled("Strong biometric authentication is unavailable.")
             return
         }
-
+        val unlocker = VaultKeyUnlocker(VaultIndexDatabase(this))
         val cipher = try {
-            VaultKeyManager.createEncryptCipher()
+            unlocker.createBiometricUnwrapCipher()
         } catch (error: Exception) {
-            statusText.text = "Could not prepare secure storage: ${error.message}"
-            selectedUri = null
+            onCancelled("Could not prepare Vault master-key unlock: ${error.message}")
             return
         }
-
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("CalcSafe Vault")
-            .setSubtitle("Confirm to encrypt a private copy")
+            .setSubtitle(subtitle)
             .setNegativeButtonText("Cancel")
             .setAllowedAuthenticators(authenticators)
             .build()
-
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val uri = selectedUri
-                    selectedUri = null
-                    val authorizedCipher = result.cryptoObject?.cipher
-                    if (uri == null || authorizedCipher == null) {
-                        statusText.text = "Authentication completed, but no file was imported."
+                    val authenticatedCipher = result.cryptoObject?.cipher
+                    if (authenticatedCipher == null) {
+                        onCancelled("Biometric authentication completed without a secure key.")
                         return
                     }
+                    var masterKey: ByteArray? = null
                     try {
-                        val mediaUri = try { MediaStore.getMediaUri(this@MainActivity, uri) } catch (_: Exception) { null }
-                        privateMediaStore.importEncrypted(uri, mediaUri, contentResolver, VaultMediaCipherSession.legacy(authorizedCipher))
-                        statusText.text = "Encrypted copy saved. Original file was NOT changed."
-                        refreshSavedItems()
+                        masterKey = unlocker.unlockWithBiometric(authenticatedCipher)
+                        onAuthenticated(masterKey)
                     } catch (error: Exception) {
-                        statusText.text = "Import failed. No original file was deleted.\n${error.message}"
+                        onCancelled("Vault master-key unlock failed: ${error.message}")
+                    } finally {
+                        masterKey?.fill(0)
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    selectedUri = null
-                    statusText.text = "Import cancelled: $errString"
+                    onCancelled("Authentication cancelled: $errString")
                 }
 
                 override fun onAuthenticationFailed() {
@@ -267,15 +269,92 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
+    private fun authenticateForImport() {
+        val uri = selectedUri ?: return
+        authenticateWithMasterKey(
+            "Authenticate to encrypt a private copy",
+            onAuthenticated = { masterKey ->
+                selectedUri = null
+                try {
+                    val mediaUri = try { MediaStore.getMediaUri(this, uri) } catch (_: Exception) { null }
+                    val session = VaultMediaCipherFactory.createEncryptSession(masterKey)
+                    privateMediaStore.importEncrypted(
+                        uri, mediaUri, contentResolver, VaultMediaCipherSession.vmk(session.cipher)
+                    )
+                    statusText.text = "Encrypted copy saved. Original file was NOT changed."
+                    refreshSavedItems()
+                } catch (error: Exception) {
+                    statusText.text = "Import failed. No original file was deleted.\\n${error.message}"
+                }
+            },
+            onCancelled = { message ->
+                selectedUri = null
+                statusText.text = "Import cancelled: $message"
+            }
+        )
+    }
+
+    private fun showVerifiedPreview(selected: PrivateMediaStore.Item, session: VaultMediaCipherSession) {
+        try {
+            clearPreview()
+            val file = privateMediaStore.decryptAndVerifyToCache(selected, cacheDir, session)
+            privateMediaStore.markIntegrityVerified(selected)
+            previewFile = file
+            if (selected.mimeType.startsWith("image/")) {
+                val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+                    ?: error("The verified image could not be displayed")
+                previewBitmap = bitmap
+                previewImage.setImageBitmap(bitmap)
+                previewImage.visibility = View.VISIBLE
+                previewVideo.visibility = View.GONE
+            } else if (selected.mimeType.startsWith("video/")) {
+                previewImage.visibility = View.GONE
+                previewVideo.visibility = View.VISIBLE
+                previewVideo.setVideoPath(file.absolutePath)
+                previewVideo.setOnPreparedListener { it.start() }
+            } else {
+                error("This media type cannot be previewed")
+            }
+            statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
+            refreshSavedItems()
+        } catch (error: Exception) {
+            clearPreview()
+            statusText.text = "Preview failed or integrity check did not pass.\\n${error.message}"
+        }
+    }
+
     private fun authenticateForPreview() {
         val item = pendingPreviewItem ?: return
+        if (item.mediaFormatVersion == VaultMediaFormat.VMK_FORMAT_VERSION) {
+            authenticateWithMasterKey(
+                "Authenticate to decrypt and verify this file",
+                onAuthenticated = { masterKey ->
+                    pendingPreviewItem = null
+                    try {
+                        val cipher = VaultMediaCipherFactory.createDecryptCipher(
+                            masterKey, item.iv, item.mediaFormatVersion
+                        )
+                        showVerifiedPreview(item, VaultMediaCipherSession.vmk(cipher))
+                    } catch (error: Exception) {
+                        clearPreview()
+                        statusText.text = "Preview failed.\\n${error.message}"
+                    }
+                },
+                onCancelled = { message ->
+                    pendingPreviewItem = null
+                    statusText.text = "Preview cancelled: $message"
+                }
+            )
+            return
+        }
+
+        // Existing format-0 items remain readable during the staged migration.
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
             statusText.text = "Strong biometric authentication is unavailable. Preview cancelled."
             pendingPreviewItem = null
             return
         }
-
         val cipher = try {
             VaultKeyManager.createDecryptCipher(item.iv)
         } catch (error: Exception) {
@@ -283,61 +362,29 @@ class MainActivity : FragmentActivity() {
             pendingPreviewItem = null
             return
         }
-
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("CalcSafe Vault")
-            .setSubtitle("Authenticate to decrypt and verify this file")
+            .setSubtitle("Authenticate to decrypt and verify this older Vault file")
             .setNegativeButtonText("Cancel")
             .setAllowedAuthenticators(authenticators)
             .build()
-
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val selected = pendingPreviewItem
                     pendingPreviewItem = null
                     val authorizedCipher = result.cryptoObject?.cipher
-                    if (selected == null || authorizedCipher == null) {
+                    if (authorizedCipher == null) {
                         statusText.text = "Authentication completed, but preview was not opened."
                         return
                     }
-                    try {
-                        clearPreview()
-                        val file = privateMediaStore.decryptAndVerifyToCache(
-                            selected, cacheDir, VaultMediaCipherSession.legacy(authorizedCipher)
-                        )
-                        privateMediaStore.markIntegrityVerified(selected)
-                        previewFile = file
-                        if (selected.mimeType.startsWith("image/")) {
-                            val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                                ?: error("The verified image could not be displayed")
-                            previewBitmap = bitmap
-                            previewImage.setImageBitmap(bitmap)
-                            previewImage.visibility = View.VISIBLE
-                            previewVideo.visibility = View.GONE
-                        } else if (selected.mimeType.startsWith("video/")) {
-                            previewImage.visibility = View.GONE
-                            previewVideo.visibility = View.VISIBLE
-                            previewVideo.setVideoPath(file.absolutePath)
-                            previewVideo.setOnPreparedListener { it.start() }
-                        } else {
-                            error("This media type cannot be previewed")
-                        }
-                        statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
-                        refreshSavedItems()
-                    } catch (error: Exception) {
-                        clearPreview()
-                        statusText.text = "Preview failed or integrity check did not pass.\n${error.message}"
-                    }
+                    showVerifiedPreview(item, VaultMediaCipherSession.legacy(authorizedCipher))
                 }
-
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     pendingPreviewItem = null
                     statusText.text = "Preview cancelled: $errString"
                 }
-
                 override fun onAuthenticationFailed() {
                     statusText.text = "Biometric not recognized. Try again."
                 }
@@ -346,8 +393,44 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
-    /** Require fresh biometric authentication and a fresh integrity check before hiding. */
+    /** Verify with the same key family used to encrypt the media before hiding its original. */
     private fun authenticateForHide(item: PrivateMediaStore.Item) {
+        val verifyAndHide: (VaultMediaCipherSession) -> Unit = { session ->
+            var temp: File? = null
+            try {
+                temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, session)
+                privateMediaStore.markIntegrityVerified(item)
+                check(temp.delete()) {
+                    "Could not clear the temporary plaintext verification file. Original was not changed."
+                }
+                requestHideOriginal(item.copy(integrityVerified = true))
+            } catch (error: Exception) {
+                temp?.delete()
+                statusText.text = "Encrypted copy verification failed. Original was NOT changed.\\n${error.message}"
+            }
+        }
+
+        if (item.mediaFormatVersion == VaultMediaFormat.VMK_FORMAT_VERSION) {
+            authenticateWithMasterKey(
+                "Verify the encrypted copy before moving the original to Trash",
+                onAuthenticated = { masterKey ->
+                    try {
+                        val cipher = VaultMediaCipherFactory.createDecryptCipher(
+                            masterKey, item.iv, item.mediaFormatVersion
+                        )
+                        verifyAndHide(VaultMediaCipherSession.vmk(cipher))
+                    } catch (error: Exception) {
+                        statusText.text = "Verification failed. Original was not changed.\\n${error.message}"
+                    }
+                },
+                onCancelled = { message ->
+                    statusText.text = "Hide cancelled: $message. Original was not changed."
+                }
+            )
+            return
+        }
+
+        // Keep support for existing format-0 media until migration is implemented.
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
             statusText.text = "Strong biometric authentication is unavailable. Gallery item was not changed."
@@ -375,24 +458,11 @@ class MainActivity : FragmentActivity() {
                         statusText.text = "Verification could not start. Original was not changed."
                         return
                     }
-                    var temp: File? = null
-                    try {
-                        temp = privateMediaStore.decryptAndVerifyToCache(item, cacheDir, VaultMediaCipherSession.legacy(authorizedCipher))
-                        privateMediaStore.markIntegrityVerified(item)
-                        check(temp.delete()) {
-                            "Could not clear the temporary plaintext verification file. Original was not changed."
-                        }
-                        requestHideOriginal(item.copy(integrityVerified = true))
-                    } catch (error: Exception) {
-                        temp?.delete()
-                        statusText.text = "Encrypted copy verification failed. Original was NOT changed.\\n${error.message}"
-                    }
+                    verifyAndHide(VaultMediaCipherSession.legacy(authorizedCipher))
                 }
-
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     statusText.text = "Hide cancelled: $errString. Original was not changed."
                 }
-
                 override fun onAuthenticationFailed() {
                     statusText.text = "Biometric not recognized. Try again."
                 }
