@@ -146,17 +146,35 @@ class MainActivity : FragmentActivity() {
         }
 
         val galleryButton = Button(this).apply {
-            text = "Open combined Private Gallery"
+            text = "OPEN COMBINED PRIVATE GALLERY"
+            textSize = 16f
+            isAllCaps = true
+            minHeight = 60
+            setPadding(16, 12, 16, 12)
+            contentDescription = "Open combined Private Gallery. Tap to view all saved photos together."
             setOnClickListener { authenticateForGallery() }
+        }
+
+        val galleryHeading = TextView(this).apply {
+            text = "PRIVATE GALLERY — PHOTO GRID"
+            textSize = 16f
+            setPadding(8, 18, 8, 8)
+        }
+        val savedHeading = TextView(this).apply {
+            text = "SAVED ITEMS — INDIVIDUAL PREVIEW"
+            textSize = 16f
+            setPadding(8, 18, 8, 8)
         }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
             addView(statusText)
-            addView(importButton)
             addView(galleryButton)
+            addView(galleryHeading)
             addView(galleryLayout)
+            addView(importButton)
+            addView(savedHeading)
             addView(savedItemsLayout)
             addView(previewImage)
             addView(previewVideo)
