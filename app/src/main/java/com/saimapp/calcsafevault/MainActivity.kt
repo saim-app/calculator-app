@@ -545,7 +545,7 @@ class MainActivity : FragmentActivity() {
                     } catch (error: Exception) {
                         failure = error
                     } finally {
-                        newPin.fill('\\u0000')
+                        newPin.fill('\u0000')
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
