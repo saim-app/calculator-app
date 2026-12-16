@@ -181,7 +181,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Authenticate once, then create small verified thumbnails only in memory. */
+    /** Authenticate the Vault, then build verified thumbnails for both current and legacy encrypted images. */
     private fun authenticateForGallery() {
         val items = privateMediaStore.listItems()
         if (items.isEmpty()) {
@@ -198,10 +198,10 @@ class MainActivity : FragmentActivity() {
                     val loaded = linkedMapOf<String, Bitmap>()
                     val failures = mutableListOf<String>()
                     try {
-                        items.forEach { item ->
-                            if (item.mediaFormatVersion != VaultMediaFormat.VMK_FORMAT_VERSION || !item.mimeType.startsWith("image/")) {
-                                return@forEach
-                            }
+                        items.filter {
+                            it.mediaFormatVersion == VaultMediaFormat.VMK_FORMAT_VERSION &&
+                                it.mimeType.startsWith("image/")
+                        }.forEach { item ->
                             var temp: File? = null
                             try {
                                 val cipher = VaultMediaCipherFactory.createDecryptCipher(
@@ -211,14 +211,7 @@ class MainActivity : FragmentActivity() {
                                     item, cacheDir, VaultMediaCipherSession.vmk(cipher)
                                 )
                                 privateMediaStore.markIntegrityVerified(item)
-                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                BitmapFactory.decodeFile(temp.absolutePath, bounds)
-                                var sample = 1
-                                while (bounds.outWidth / sample > 160 || bounds.outHeight / sample > 160) sample *= 2
-                                val bitmap = BitmapFactory.decodeFile(
-                                    temp.absolutePath,
-                                    BitmapFactory.Options().apply { inSampleSize = sample }
-                                ) ?: error("Thumbnail could not be created")
+                                val bitmap = createGalleryThumbnail(temp)
                                 loaded[item.id] = bitmap
                             } catch (error: Exception) {
                                 failures.add("${item.displayName}: ${error.message ?: "Verification failed"}")
@@ -234,17 +227,138 @@ class MainActivity : FragmentActivity() {
                             loaded.values.forEach { if (!it.isRecycled) it.recycle() }
                             return@runOnUiThread
                         }
-                        galleryThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
-                        galleryThumbnails.clear()
-                        galleryThumbnails.putAll(loaded)
-                        renderPrivateGallery(items, failures)
-                        statusText.text = "Private Gallery opened. Image thumbnails were verified; decrypted thumbnail files were not kept. " +
-                            if (failures.isEmpty()) "" else "${failures.size} item(s) could not be shown."
+                        val legacyImages = items.filter {
+                            it.mediaFormatVersion == VaultMediaFormat.LEGACY_FORMAT_VERSION &&
+                                it.mimeType.startsWith("image/")
+                        }
+                        authenticateLegacyGalleryThumbnails(
+                            items, legacyImages, 0, loaded, failures
+                        )
                     }
                 }
             },
             onCancelled = { message -> statusText.text = "Private Gallery locked: $message" }
         )
+    }
+
+    /** Create a small thumbnail from an already authenticated, integrity-verified temporary file. */
+    private fun createGalleryThumbnail(file: File): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 160 || bounds.outHeight / sample > 160) sample *= 2
+        return BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: error("Thumbnail could not be created")
+    }
+
+    /**
+     * Legacy format-0 files use a separate Android Keystore key. Each requires
+     * its own biometric-authorized cipher; never try to decrypt them with the VMK.
+     */
+    private fun authenticateLegacyGalleryThumbnails(
+        allItems: List<PrivateMediaStore.Item>,
+        legacyImages: List<PrivateMediaStore.Item>,
+        index: Int,
+        loaded: LinkedHashMap<String, Bitmap>,
+        failures: MutableList<String>
+    ) {
+        if (index >= legacyImages.size || isFinishing || isDestroyed) {
+            finishPrivateGallery(allItems, loaded, failures)
+            return
+        }
+        val item = legacyImages[index]
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            failures.add("${item.displayName}: strong fingerprint authentication is unavailable")
+            finishPrivateGallery(allItems, loaded, failures)
+            return
+        }
+        val cipher = try {
+            VaultKeyManager.createDecryptCipher(item.iv)
+        } catch (error: Exception) {
+            failures.add("${item.displayName}: ${error.message ?: "Could not prepare decryption"}")
+            authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures)
+            return
+        }
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("CalcSafe Vault")
+            .setSubtitle("Fingerprint required to add this older photo to Private Gallery")
+            .setNegativeButtonText("Stop")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val authorizedCipher = result.cryptoObject?.cipher
+                    if (authorizedCipher == null) {
+                        failures.add("${item.displayName}: biometric authentication did not provide a secure cipher")
+                        authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures)
+                        return
+                    }
+                    unlockExecutor.execute {
+                        var temp: File? = null
+                        try {
+                            temp = privateMediaStore.decryptAndVerifyToCache(
+                                item, cacheDir, VaultMediaCipherSession.legacy(authorizedCipher)
+                            )
+                            privateMediaStore.markIntegrityVerified(item)
+                            val bitmap = createGalleryThumbnail(temp)
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) {
+                                    if (!bitmap.isRecycled) bitmap.recycle()
+                                    loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+                                    return@runOnUiThread
+                                }
+                                loaded[item.id] = bitmap
+                                authenticateLegacyGalleryThumbnails(
+                                    allItems, legacyImages, index + 1, loaded, failures
+                                )
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                failures.add("${item.displayName}: ${error.message ?: "Verification failed"}")
+                                authenticateLegacyGalleryThumbnails(
+                                    allItems, legacyImages, index + 1, loaded, failures
+                                )
+                            }
+                        } finally {
+                            temp?.delete()
+                        }
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    failures.add("${item.displayName}: fingerprint step stopped ($errString)")
+                    finishPrivateGallery(allItems, loaded, failures)
+                }
+
+                override fun onAuthenticationFailed() {
+                    statusText.text = "Fingerprint not recognized. Try again for this older photo."
+                }
+            }
+        )
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    private fun finishPrivateGallery(
+        items: List<PrivateMediaStore.Item>,
+        loaded: LinkedHashMap<String, Bitmap>,
+        failures: List<String>
+    ) {
+        if (isFinishing || isDestroyed) {
+            loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+            return
+        }
+        galleryThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+        galleryThumbnails.clear()
+        galleryThumbnails.putAll(loaded)
+        renderPrivateGallery(items, failures)
+        statusText.text = "Private Gallery opened. Verified image thumbnails are held in memory only. " +
+            if (failures.isEmpty()) "" else "${failures.size} item(s) could not be shown."
     }
 
     private fun renderPrivateGallery(items: List<PrivateMediaStore.Item>, failures: List<String>) {
