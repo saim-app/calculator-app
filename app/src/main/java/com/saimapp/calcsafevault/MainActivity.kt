@@ -35,6 +35,8 @@ import java.util.Date
 class MainActivity : FragmentActivity() {
     private lateinit var statusText: TextView
     private lateinit var savedItemsLayout: LinearLayout
+    private lateinit var galleryLayout: GridLayout
+    private val galleryThumbnails = linkedMapOf<String, Bitmap>()
     private lateinit var previewImage: ImageView
     private lateinit var previewVideo: VideoView
     private lateinit var privateMediaStore: PrivateMediaStore
@@ -121,6 +123,11 @@ class MainActivity : FragmentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 12, 16, 12)
         }
+        galleryLayout = GridLayout(this).apply {
+            columnCount = 3
+            useDefaultMargins = true
+            setPadding(8, 8, 8, 8)
+        }
         previewImage = ImageView(this).apply {
             adjustViewBounds = true
             visibility = View.GONE
@@ -138,11 +145,18 @@ class MainActivity : FragmentActivity() {
             setOnClickListener { openFiles.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
         }
 
+        val galleryButton = Button(this).apply {
+            text = "Open combined Private Gallery"
+            setOnClickListener { authenticateForGallery() }
+        }
+
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
             addView(statusText)
             addView(importButton)
+            addView(galleryButton)
+            addView(galleryLayout)
             addView(savedItemsLayout)
             addView(previewImage)
             addView(previewVideo)
@@ -165,6 +179,124 @@ class MainActivity : FragmentActivity() {
                 try { file.delete() } catch (_: Exception) { }
             }
         }
+    }
+
+    /** Authenticate once, then create small verified thumbnails only in memory. */
+    private fun authenticateForGallery() {
+        val items = privateMediaStore.listItems()
+        if (items.isEmpty()) {
+            statusText.text = "No saved Vault items yet."
+            galleryLayout.removeAllViews()
+            return
+        }
+        authenticateWithMasterKey(
+            "Unlock to view all saved Vault items together",
+            onAuthenticated = { masterKey ->
+                val keyCopy = masterKey.clone()
+                statusText.text = "Unlocking and verifying private gallery items..."
+                unlockExecutor.execute {
+                    val loaded = linkedMapOf<String, Bitmap>()
+                    val failures = mutableListOf<String>()
+                    try {
+                        items.forEach { item ->
+                            if (item.mediaFormatVersion != VaultMediaFormat.VMK_FORMAT_VERSION || !item.mimeType.startsWith("image/")) {
+                                return@forEach
+                            }
+                            var temp: File? = null
+                            try {
+                                val cipher = VaultMediaCipherFactory.createDecryptCipher(
+                                    keyCopy, item.iv, item.mediaFormatVersion
+                                )
+                                temp = privateMediaStore.decryptAndVerifyToCache(
+                                    item, cacheDir, VaultMediaCipherSession.vmk(cipher)
+                                )
+                                privateMediaStore.markIntegrityVerified(item)
+                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeFile(temp.absolutePath, bounds)
+                                var sample = 1
+                                while (bounds.outWidth / sample > 160 || bounds.outHeight / sample > 160) sample *= 2
+                                val bitmap = BitmapFactory.decodeFile(
+                                    temp.absolutePath,
+                                    BitmapFactory.Options().apply { inSampleSize = sample }
+                                ) ?: error("Thumbnail could not be created")
+                                loaded[item.id] = bitmap
+                            } catch (error: Exception) {
+                                failures.add("${item.displayName}: ${error.message ?: "Verification failed"}")
+                            } finally {
+                                temp?.delete()
+                            }
+                        }
+                    } finally {
+                        keyCopy.fill(0)
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+                            return@runOnUiThread
+                        }
+                        galleryThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+                        galleryThumbnails.clear()
+                        galleryThumbnails.putAll(loaded)
+                        renderPrivateGallery(items, failures)
+                        statusText.text = "Private Gallery opened. Image thumbnails were verified; decrypted thumbnail files were not kept. " +
+                            if (failures.isEmpty()) "" else "${failures.size} item(s) could not be shown."
+                    }
+                }
+            },
+            onCancelled = { message -> statusText.text = "Private Gallery locked: $message" }
+        )
+    }
+
+    private fun renderPrivateGallery(items: List<PrivateMediaStore.Item>, failures: List<String>) {
+        galleryLayout.removeAllViews()
+        items.forEach { item ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(4, 4, 4, 8)
+            }
+            val size = (104 * resources.displayMetrics.density).toInt()
+            val thumbnail = galleryThumbnails[item.id]
+            if (thumbnail != null) {
+                val image = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(thumbnail)
+                    contentDescription = "Open ${item.displayName} full screen"
+                    setOnClickListener { showFullScreenPhoto(thumbnail) }
+                }
+                tile.addView(image)
+            } else {
+                val placeholder = TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                    gravity = android.view.Gravity.CENTER
+                    text = if (item.mimeType.startsWith("video/")) "VIDEO" else "FILE"
+                    textSize = 16f
+                    setBackgroundColor(Color.LTGRAY)
+                    setOnClickListener {
+                        pendingPreviewItem = item
+                        authenticateForPreview()
+                    }
+                }
+                tile.addView(placeholder)
+            }
+            tile.addView(TextView(this).apply {
+                text = item.displayName
+                textSize = 11f
+                maxLines = 2
+                gravity = android.view.Gravity.CENTER
+            })
+            galleryLayout.addView(tile)
+        }
+        if (items.isEmpty()) {
+            galleryLayout.addView(TextView(this).apply { text = "No saved Vault items." })
+        }
+    }
+
+    private fun clearGalleryThumbnails() {
+        galleryThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+        galleryThumbnails.clear()
+        if (::galleryLayout.isInitialized) galleryLayout.removeAllViews()
     }
 
     private fun refreshSavedItems() {
@@ -991,6 +1123,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         clearPreview()
+        clearGalleryThumbnails()
         super.onStop()
     }
 }
