@@ -921,6 +921,11 @@ class MainActivity : FragmentActivity() {
         fullScreenPhotoDialog?.dismiss()
 
         val image = ImageView(this).apply {
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            adjustViewBounds = false
             setImageBitmap(bitmap)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.BLACK)
@@ -928,7 +933,9 @@ class MainActivity : FragmentActivity() {
             setOnClickListener { fullScreenPhotoDialog?.dismiss() }
         }
 
-        val dialog = Dialog(this)
+        // Use a fullscreen window theme so the viewer is not constrained by
+        // the app's normal dialog width or height on different Android devices.
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         fullScreenPhotoDialog = dialog
         dialog.setContentView(image)
         dialog.setOnDismissListener {
@@ -944,10 +951,15 @@ class MainActivity : FragmentActivity() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT
             )
-            setFlags(
-                WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                WindowManager.LayoutParams.FLAG_FULLSCREEN
-            )
+            addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
         }
     }
 
