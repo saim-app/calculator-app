@@ -71,7 +71,7 @@ internal class VaultKeyUnlocker(
             )
         } finally {
             masterKey?.fill(0)
-            newPin.fill('\\u0000')
+            newPin.fill('\u0000')
         }
     }
     fun unlockWithRecoveryCode(recoveryCode: String): ByteArray {
