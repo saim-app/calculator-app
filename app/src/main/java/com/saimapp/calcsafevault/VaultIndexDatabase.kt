@@ -207,6 +207,38 @@ internal class VaultIndexDatabase(context: Context) :
         )
     }
 
+    /** Replace only the existing PIN wrapper after recovery authentication. */
+    fun replacePinMasterKeyWrapper(wrapper: StoredMasterKeyWrapper) {
+        require(wrapper.wrapperId == "pin-v1" && wrapper.wrapperType == "pin") {
+            "Only the PIN wrapper may be replaced by PIN recovery"
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existingType = db.query(
+                "vault_key_wrappers", arrayOf("wrapper_type"),
+                "wrapper_id = ?", arrayOf("pin-v1"), null, null, null
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "Existing PIN wrapper was not found" }
+                cursor.getString(0)
+            }
+            check(existingType == "pin") { "Stored PIN wrapper has an unexpected type" }
+            val values = ContentValues().apply {
+                put("format_version", wrapper.formatVersion)
+                put("salt_base64", wrapper.saltBase64)
+                put("kdf_parameters", wrapper.kdfParameters)
+                put("wrapped_master_key", wrapper.wrappedMasterKey)
+                put("created_at", System.currentTimeMillis())
+            }
+            check(db.update(
+                "vault_key_wrappers", values, "wrapper_id = ? AND wrapper_type = ?",
+                arrayOf("pin-v1", "pin")
+            ) == 1) { "PIN wrapper could not be safely replaced" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
     fun saveMasterKeyWrappersAtomically(wrappers: List<StoredMasterKeyWrapper>) {
         require(wrappers.isNotEmpty()) { "At least one key wrapper is required" }
         val db = writableDatabase
