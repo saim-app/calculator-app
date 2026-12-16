@@ -2,14 +2,18 @@ package com.saimapp.calcsafevault
 
 import android.content.Intent
 import android.app.AlertDialog
+import android.app.Dialog
 import android.text.InputType
 import android.widget.EditText
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -37,6 +41,7 @@ class MainActivity : FragmentActivity() {
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
     private var previewFile: File? = null
     private var previewBitmap: Bitmap? = null
+    private var fullScreenPhotoDialog: Dialog? = null
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
     private val unlockExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -119,6 +124,9 @@ class MainActivity : FragmentActivity() {
             adjustViewBounds = true
             visibility = View.GONE
             contentDescription = "Verified private image preview"
+            setOnClickListener {
+                previewBitmap?.let { bitmap -> showFullScreenPhoto(bitmap) }
+            }
         }
         previewVideo = VideoView(this).apply {
             visibility = View.GONE
@@ -905,7 +913,47 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Open the already-authenticated, verified in-memory image in a full-screen viewer.
+     * The encrypted source remains untouched; the temporary bitmap is cleared with preview.
+     */
+    private fun showFullScreenPhoto(bitmap: Bitmap) {
+        fullScreenPhotoDialog?.dismiss()
+
+        val image = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            contentDescription = "Full-screen private photo. Tap to close."
+            setOnClickListener { fullScreenPhotoDialog?.dismiss() }
+        }
+
+        val dialog = Dialog(this)
+        fullScreenPhotoDialog = dialog
+        dialog.setContentView(image)
+        dialog.setOnDismissListener {
+            image.setImageDrawable(null)
+            if (fullScreenPhotoDialog === dialog) {
+                fullScreenPhotoDialog = null
+            }
+        }
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            setFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+            )
+        }
+    }
+
     private fun clearPreview() {
+        fullScreenPhotoDialog?.dismiss()
+        fullScreenPhotoDialog = null
         try { previewVideo.stopPlayback() } catch (_: Exception) { }
         previewVideo.visibility = View.GONE
         previewImage.setImageDrawable(null)
