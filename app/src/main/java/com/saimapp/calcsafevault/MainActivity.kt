@@ -229,12 +229,13 @@ class MainActivity : FragmentActivity() {
     ) {
         AlertDialog.Builder(this)
             .setTitle("Unlock CalcSafe Vault")
-            .setItems(arrayOf("Use 6-digit PIN", "Use pattern", "Use fingerprint", "Use recovery code")) { _, which ->
+            .setItems(arrayOf("Use 6-digit PIN", "Use pattern", "Use fingerprint", "Use recovery code", "Reset PIN using recovery code")) { _, which ->
                 when (which) {
                     0 -> authenticateMasterKeyWithPin(subtitle, onAuthenticated, onCancelled)
                     1 -> authenticateMasterKeyWithPattern(subtitle, onAuthenticated, onCancelled)
                     2 -> authenticateMasterKeyWithBiometric(subtitle, onAuthenticated, onCancelled)
-                    else -> authenticateMasterKeyWithRecoveryCode(subtitle, onAuthenticated, onCancelled)
+                    3 -> authenticateMasterKeyWithRecoveryCode(subtitle, onAuthenticated, onCancelled)
+                    else -> resetPinWithRecoveryCode(onCancelled)
                 }
             }
             .setOnCancelListener { onCancelled("Unlock cancelled.") }
@@ -483,6 +484,88 @@ class MainActivity : FragmentActivity() {
         dialog.show()
     }
 
+    private fun resetPinWithRecoveryCode(onCancelled: (String) -> Unit) {
+        val recoveryInput = EditText(this).apply {
+            hint = "Enter your saved recovery code"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(true)
+        }
+        val newPinInput = EditText(this).apply {
+            hint = "Create new 6-digit PIN"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val confirmPinInput = EditText(this).apply {
+            hint = "Confirm new 6-digit PIN"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 8)
+            addView(recoveryInput)
+            addView(newPinInput)
+            addView(confirmPinInput)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Reset Vault PIN")
+            .setMessage("Verify with your saved recovery code, then create a new PIN. Your pattern, fingerprint, recovery code, and encrypted files will remain unchanged.")
+            .setView(fields)
+            .setNegativeButton("Cancel") { _, _ -> onCancelled("PIN reset cancelled.") }
+            .setPositiveButton("Reset PIN", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val recoveryCode = recoveryInput.text.toString().trim()
+                val pinText = VaultSetupInputValidator.normalizePin(newPinInput.text.toString())
+                val confirmText = VaultSetupInputValidator.normalizePin(confirmPinInput.text.toString())
+                try {
+                    VaultSetupInputValidator.validatePin(pinText, confirmText)
+                } catch (error: IllegalArgumentException) {
+                    confirmPinInput.error = error.message ?: "Enter matching 6-digit PINs."
+                    return@setOnClickListener
+                }
+                if (recoveryCode.isBlank()) {
+                    recoveryInput.error = "Enter your saved recovery code."
+                    return@setOnClickListener
+                }
+
+                val newPin = pinText.toCharArray()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                recoveryInput.isEnabled = false
+                newPinInput.isEnabled = false
+                confirmPinInput.isEnabled = false
+                statusText.text = "Verifying recovery code and securely updating PIN. Please wait..."
+                unlockExecutor.execute {
+                    var failure: Exception? = null
+                    try {
+                        VaultKeyUnlocker(VaultIndexDatabase(this))
+                            .resetPinWithRecoveryCode(recoveryCode, newPin)
+                    } catch (error: Exception) {
+                        failure = error
+                    } finally {
+                        newPin.fill('\\u0000')
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (failure == null) {
+                            dialog.dismiss()
+                            statusText.text = "PIN reset successfully. Use your new 6-digit PIN next time. Pattern, fingerprint, recovery code, and saved files were not changed."
+                        } else {
+                            recoveryInput.isEnabled = true
+                            newPinInput.isEnabled = true
+                            confirmPinInput.isEnabled = true
+                            recoveryInput.text.clear()
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            statusText.text = "PIN was not changed. Check your recovery code and try again. ${failure.message ?: ""}"
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
     private fun authenticateMasterKeyWithBiometric(
         subtitle: String,
         onAuthenticated: (ByteArray) -> Unit,
