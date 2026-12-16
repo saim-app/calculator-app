@@ -47,6 +47,33 @@ internal class VaultKeyUnlocker(
         }
     }
 
+    /**
+     * Verify the recovery code, then replace only the PIN wrapper for the same VMK.
+     * The caller supplies a new six-digit PIN and this method clears both secrets.
+     */
+    fun resetPinWithRecoveryCode(recoveryCode: String, newPin: CharArray) {
+        require(newPin.size == 6 && newPin.all { it in '0'..'9' }) {
+            "New PIN must contain exactly six digits"
+        }
+        var masterKey: ByteArray? = null
+        try {
+            masterKey = unlockWithRecoveryCode(recoveryCode)
+            val wrapped = VaultPasscodeWrapper.wrap(newPin, masterKey)
+            database.replacePinMasterKeyWrapper(
+                StoredMasterKeyWrapper(
+                    wrapperId = "pin-v1",
+                    wrapperType = "pin",
+                    formatVersion = wrapped.formatVersion,
+                    saltBase64 = wrapped.saltBase64,
+                    kdfParameters = "PBKDF2-HMAC-SHA256;iterations=${wrapped.iterations}",
+                    wrappedMasterKey = wrapped.encode()
+                )
+            )
+        } finally {
+            masterKey?.fill(0)
+            newPin.fill('\\u0000')
+        }
+    }
     fun unlockWithRecoveryCode(recoveryCode: String): ByteArray {
         val record = database.readMasterKeyWrappers()
             .firstOrNull { it.wrapperId == "recovery-v1" }
