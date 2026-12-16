@@ -37,7 +37,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var previewImage: ImageView
     private lateinit var previewVideo: VideoView
     private lateinit var privateMediaStore: PrivateMediaStore
-    private var selectedUri: Uri? = null
+    private var selectedUris: List<Uri> = emptyList()
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
     private var previewFile: File? = null
     private var previewBitmap: Bitmap? = null
@@ -90,9 +90,9 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            selectedUri = uri
+    private val openFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            selectedUris = uris
             authenticateForImport()
         }
     }
@@ -133,8 +133,8 @@ class MainActivity : FragmentActivity() {
         }
 
         val importButton = Button(this).apply {
-            text = "Choose photo or video"
-            setOnClickListener { openFile.launch(arrayOf("image/*", "video/*")) }
+            text = "Choose multiple photos or videos"
+            setOnClickListener { openFiles.launch(arrayOf("image/*", "video/*")) }
         }
 
         val content = LinearLayout(this).apply {
@@ -631,25 +631,35 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForImport() {
-        val uri = selectedUri ?: return
+        val uris = selectedUris
+        if (uris.isEmpty()) return
         authenticateWithMasterKey(
-            "Authenticate to encrypt a private copy",
+            "Authenticate once to encrypt ${uris.size} selected file(s)",
             onAuthenticated = { masterKey ->
-                selectedUri = null
-                try {
-                    val mediaUri = try { MediaStore.getMediaUri(this, uri) } catch (_: Exception) { null }
-                    val session = VaultMediaCipherFactory.createEncryptSession(masterKey)
-                    privateMediaStore.importEncrypted(
-                        uri, mediaUri, contentResolver, VaultMediaCipherSession.vmk(session.cipher)
-                    )
-                    statusText.text = "Encrypted copy saved. Original file was NOT changed."
-                    refreshSavedItems()
-                } catch (error: Exception) {
-                    statusText.text = "Import failed. No original file was deleted.\\n${error.message}"
+                selectedUris = emptyList()
+                var savedCount = 0
+                val failures = mutableListOf<String>()
+                uris.forEach { uri ->
+                    try {
+                        val mediaUri = try { MediaStore.getMediaUri(this, uri) } catch (_: Exception) { null }
+                        val session = VaultMediaCipherFactory.createEncryptSession(masterKey)
+                        privateMediaStore.importEncrypted(
+                            uri, mediaUri, contentResolver, VaultMediaCipherSession.vmk(session.cipher)
+                        )
+                        savedCount++
+                    } catch (error: Exception) {
+                        failures.add("${uri.lastPathSegment ?: "Selected file"}: ${error.message ?: "Import failed"}")
+                    }
                 }
+                statusText.text = if (failures.isEmpty()) {
+                    "$savedCount file(s) encrypted and saved. Original files were NOT changed."
+                } else {
+                    "$savedCount file(s) saved. ${failures.size} file(s) failed:\\n${failures.joinToString("\\n")}"
+                }
+                refreshSavedItems()
             },
             onCancelled = { message ->
-                selectedUri = null
+                selectedUris = emptyList()
                 statusText.text = "Import cancelled: $message"
             }
         )
