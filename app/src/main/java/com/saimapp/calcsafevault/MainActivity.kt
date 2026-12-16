@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -90,7 +91,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private val openFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    private val openFiles = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
         if (uris.isNotEmpty()) {
             selectedUris = uris
             authenticateForImport()
@@ -134,7 +135,7 @@ class MainActivity : FragmentActivity() {
 
         val importButton = Button(this).apply {
             text = "Choose multiple photos or videos"
-            setOnClickListener { openFiles.launch(arrayOf("image/*", "video/*")) }
+            setOnClickListener { openFiles.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
         }
 
         val content = LinearLayout(this).apply {
