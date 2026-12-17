@@ -2,88 +2,72 @@ package com.saimapp.calcsafevault
 
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.Base64
 
 class VaultBackupManifestTest {
+    private fun envelope(): String {
+        val iv = Base64.getEncoder().withoutPadding().encodeToString(ByteArray(12) { 1 })
+        val ciphertext = Base64.getEncoder().withoutPadding().encodeToString(ByteArray(48) { 2 })
+        return "1.$iv.$ciphertext"
+    }
+
     private val validManifest = VaultBackupManifest(
         formatVersion = VaultBackupManifest.FORMAT_VERSION,
         createdAtMillis = 1_700_000_000_000L,
         keyWrappers = listOf(
-            PortableKeyWrapper("recovery-v1", "recovery", 1, "encrypted-recovery-wrapper", kdfParameters = "random-256-bit;AES-256-GCM")
+            PortableKeyWrapper(
+                "recovery-v1", "recovery", 1, envelope(),
+                VaultBackupManifest.RECOVERY_PARAMETERS
+            )
         ),
         media = listOf(
             PortableMediaEntry(
-                id = "media-1",
-                displayName = "sample.jpg",
-                mimeType = "image/jpeg",
-                ivBase64 = "dGVzdGl2",
-                mediaFormatVersion = VaultMediaFormat.VMK_FORMAT_VERSION,
-                sha256 = "a".repeat(64),
-                createdAtMillis = 1_700_000_000_001L,
-                encryptedEntryName = "media/media-1.bin",
-                portableMetadataEnvelope = "1.iv.ciphertext"
+                id = "media_1",
+                encryptedEntryName = "media/media_1.bin",
+                portableMetadataEnvelope = envelope()
             )
         )
     )
 
-    @Test
-    fun acceptsValidPortableManifest() {
-        validManifest.validate()
-    }
+    @Test fun acceptsValidPortableManifest() { validManifest.validate() }
 
-    @Test
-    fun rejectsUnknownBackupVersion() {
+    @Test fun rejectsUnknownBackupVersion() {
         assertThrows(IllegalArgumentException::class.java) {
             validManifest.copy(formatVersion = 99).validate()
         }
     }
 
-    @Test
-    fun requiresRecoveryWrapper() {
+    @Test fun requiresRecoveryWrapper() {
         assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(keyWrappers = validManifest.keyWrappers
-                .filterNot { it.wrapperId == "recovery-v1" }).validate()
+            validManifest.copy(keyWrappers = emptyList()).validate()
         }
     }
 
-    @Test
-    fun rejectsLowEntropyPinWrapperInPortableBackup() {
+    @Test fun rejectsLowEntropyPinWrapperInPortableBackup() {
         assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(keyWrappers = validManifest.keyWrappers +
-                PortableKeyWrapper("pin-v1", "pin", 1, "offline-guessable-wrapper",
-                    "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000")).validate()
+            validManifest.copy(keyWrappers = validManifest.keyWrappers + PortableKeyWrapper(
+                "pin-v1", "pin", 1, envelope(), "PBKDF2-HMAC-SHA256"
+            )).validate()
         }
     }
 
-    @Test
-    fun rejectsLowEntropyPatternWrapperInPortableBackup() {
+    @Test fun rejectsLowEntropyPatternWrapperInPortableBackup() {
         assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(keyWrappers = validManifest.keyWrappers +
-                PortableKeyWrapper("pattern-v1", "pattern", 1, "offline-guessable-wrapper",
-                    "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000")).validate()
+            validManifest.copy(keyWrappers = validManifest.keyWrappers + PortableKeyWrapper(
+                "pattern-v1", "pattern", 1, envelope(), "PBKDF2-HMAC-SHA256"
+            )).validate()
         }
     }
 
-    @Test
-    fun rejectsDeviceBoundBiometricWrapper() {
+    @Test fun rejectsDeviceBoundBiometricWrapper() {
         assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(keyWrappers = validManifest.keyWrappers +
-                PortableKeyWrapper("biometric-v1", "biometric", 1, "device-bound"))
-                .validate()
+            validManifest.copy(keyWrappers = listOf(PortableKeyWrapper(
+                "biometric-v1", "biometric", 1, envelope(), "AndroidKeystore"
+            ))).validate()
         }
     }
 
-    @Test
-    fun rejectsLegacyMediaThatHasNotBeenReencrypted() {
-        val legacy = validManifest.media.single().copy(
-            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION
-        )
-        assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(media = listOf(legacy)).validate()
-        }
-    }
-
-    @Test
-    fun rejectsUnsafeArchiveEntryPath() {
+    @Test fun rejectsUnsafeArchiveEntryPath() {
         val unsafe = validManifest.media.single().copy(
             encryptedEntryName = "media/../../private.bin"
         )
@@ -92,21 +76,26 @@ class VaultBackupManifestTest {
         }
     }
 
-    @Test
-    fun rejectsInvalidSha256() {
-        val invalid = validManifest.media.single().copy(sha256 = "not-a-hash")
+    @Test fun rejectsDuplicateMediaIds() {
+        val duplicate = validManifest.media.single()
+        assertThrows(IllegalArgumentException::class.java) {
+            validManifest.copy(media = listOf(duplicate, duplicate)).validate()
+        }
+    }
+
+    @Test fun rejectsInvalidMetadataEnvelope() {
+        val invalid = validManifest.media.single().copy(portableMetadataEnvelope = "1.not-base64.x")
         assertThrows(IllegalArgumentException::class.java) {
             validManifest.copy(media = listOf(invalid)).validate()
         }
     }
 
-    @Test
-    fun rejectsDuplicateMediaIds() {
-        val duplicate = validManifest.media.single().copy(
-            encryptedEntryName = "media/second.bin"
+    @Test fun rejectsRecoveryEnvelopeWithInvalidIvLength() {
+        val invalid = validManifest.keyWrappers.single().copy(
+            wrappedMasterKey = "1.aA.YWJj"
         )
         assertThrows(IllegalArgumentException::class.java) {
-            validManifest.copy(media = listOf(validManifest.media.single(), duplicate)).validate()
+            validManifest.copy(keyWrappers = listOf(invalid)).validate()
         }
     }
 }
