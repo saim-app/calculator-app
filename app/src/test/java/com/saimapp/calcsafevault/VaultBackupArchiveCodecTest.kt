@@ -4,7 +4,12 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.Base64
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class VaultBackupArchiveCodecTest {
     private fun envelope(seed: Int): String {
@@ -28,14 +33,49 @@ class VaultBackupArchiveCodecTest {
         )
     )
 
+    private fun validArchive(): ByteArray = VaultBackupArchiveCodec.encode(
+        manifest(),
+        mapOf(
+            "item_a" to ByteArray(257) { it.toByte() },
+            "item_b" to ByteArray(513) { (it * 3).toByte() }
+        )
+    )
+
+    private fun rewriteZip(
+        archive: ByteArray,
+        omitName: String? = null,
+        extraName: String? = null
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipInputStream(ByteArrayInputStream(archive)).use { input ->
+            ZipOutputStream(output).use { zip ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val bytes = input.readBytes()
+                    if (entry.name != omitName) {
+                        zip.putNextEntry(ZipEntry(entry.name))
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+                    input.closeEntry()
+                }
+                if (extraName != null) {
+                    zip.putNextEntry(ZipEntry(extraName))
+                    zip.write(ByteArray(32) { 9 })
+                    zip.closeEntry()
+                }
+            }
+        }
+        return output.toByteArray()
+    }
+
     @Test
     fun roundTripsManifestAndEncryptedMediaPayloads() {
         val original = mapOf(
             "item_a" to ByteArray(257) { it.toByte() },
             "item_b" to ByteArray(513) { (it * 3).toByte() }
         )
-        val archive = VaultBackupArchiveCodec.encode(manifest(), original)
-        val decoded = VaultBackupArchiveCodec.decode(archive)
+        val decoded = VaultBackupArchiveCodec.decode(VaultBackupArchiveCodec.encode(manifest(), original))
 
         assertEquals(manifest(), decoded.manifest)
         assertArrayEquals(original.getValue("item_a"), decoded.encryptedMedia.getValue("item_a"))
@@ -80,13 +120,34 @@ class VaultBackupArchiveCodecTest {
     }
 
     @Test
-    fun refusesArchiveWithMissingMediaEntry() {
-        val oneItemManifest = manifest().copy(media = listOf(manifest().media.first()))
-        val archive = VaultBackupArchiveCodec.encode(
-            oneItemManifest,
-            mapOf("item_a" to ByteArray(64) { 7 })
-        )
-        val decoded = VaultBackupArchiveCodec.decode(archive)
-        assertEquals(setOf("item_a"), decoded.encryptedMedia.keys)
+    fun refusesArchiveMissingManifest() {
+        val malformed = rewriteZip(validArchive(), omitName = "manifest.bin")
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultBackupArchiveCodec.decode(malformed)
+        }
+    }
+
+    @Test
+    fun refusesArchiveMissingDeclaredMediaPayload() {
+        val malformed = rewriteZip(validArchive(), omitName = "media/item_b.bin")
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultBackupArchiveCodec.decode(malformed)
+        }
+    }
+
+    @Test
+    fun refusesArchiveWithUnexpectedEntry() {
+        val malformed = rewriteZip(validArchive(), extraName = "media/extra.bin")
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultBackupArchiveCodec.decode(malformed)
+        }
+    }
+
+    @Test
+    fun refusesArchiveWithUnsafeEntryName() {
+        val malformed = rewriteZip(validArchive(), omitName = "media/item_b.bin", extraName = "../outside.bin")
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultBackupArchiveCodec.decode(malformed)
+        }
     }
 }
