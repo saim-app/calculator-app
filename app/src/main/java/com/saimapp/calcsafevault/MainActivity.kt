@@ -264,7 +264,7 @@ class MainActivity : FragmentActivity() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var sample = 1
-        while (bounds.outWidth / sample > 160 || bounds.outHeight / sample > 160) sample *= 2
+        while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
         return BitmapFactory.decodeFile(
             file.absolutePath,
             BitmapFactory.Options().apply { inSampleSize = sample }
