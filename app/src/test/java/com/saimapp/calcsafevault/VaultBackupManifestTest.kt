@@ -8,9 +8,9 @@ class VaultBackupManifestTest {
         formatVersion = VaultBackupManifest.FORMAT_VERSION,
         createdAtMillis = 1_700_000_000_000L,
         keyWrappers = listOf(
-            PortableKeyWrapper("pin-v1", "pin", 1, "encrypted-pin-wrapper"),
-            PortableKeyWrapper("pattern-v1", "pattern", 1, "encrypted-pattern-wrapper"),
-            PortableKeyWrapper("recovery-v1", "recovery", 1, "encrypted-recovery-wrapper")
+            PortableKeyWrapper("pin-v1", "pin", 1, "encrypted-pin-wrapper", "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000"),
+            PortableKeyWrapper("pattern-v1", "pattern", 1, "encrypted-pattern-wrapper", "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000"),
+            PortableKeyWrapper("recovery-v1", "recovery", 1, "encrypted-recovery-wrapper", kdfParameters = "random-256-bit;AES-256-GCM")
         ),
         media = listOf(
             PortableMediaEntry(
