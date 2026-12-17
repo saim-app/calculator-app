@@ -81,7 +81,7 @@ internal data class VaultBackupManifest(
         const val FORMAT_VERSION = 1
         private val PORTABLE_WRAPPER_IDS = setOf("pin-v1", "pattern-v1", "recovery-v1")
         private val SHA256_PATTERN = Regex("^[a-fA-F0-9]{64}$")
-        private val ENTRY_NAME_PATTERN = Regex("^media/[A-Za-z0-9_-]{1,80}\\\\.bin$")
+        private val ENTRY_NAME_PATTERN = Regex("^media/[A-Za-z0-9_-]{1,80}\\.bin$")
     }
 }
 
