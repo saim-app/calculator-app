@@ -3,11 +3,11 @@ package com.saimapp.calcsafevault
 /**
  * In-memory description of a portable backup. This is deliberately only a
  * validated model: it does not read live Vault data, write an archive, or
- * change the database. Archive I/O is added only after this contract is tested.
+ * change the database.
  *
- * Every media payload referenced here must already be re-encrypted to VMK
- * format. Android-Keystore biometric wrappers are device-bound and must never
- * be copied into a portable backup.
+ * Portable wrapper records must preserve all fields required to reconstruct
+ * the existing PIN, pattern, and recovery wrappers on another installation.
+ * Device-bound biometric wrappers are never portable.
  */
 internal data class VaultBackupManifest(
     val formatVersion: Int,
@@ -32,7 +32,25 @@ internal data class VaultBackupManifest(
             require(wrapper.formatVersion > 0) { "Invalid key wrapper format" }
             require(wrapper.wrappedMasterKey.isNotBlank()) { "Encrypted key wrapper is missing" }
             require(wrapperIds.add(wrapper.wrapperId)) { "Duplicate key wrapper" }
+
+            when (wrapper.wrapperId) {
+                "pin-v1", "pattern-v1" -> {
+                    require(!wrapper.saltBase64.isNullOrBlank()) {
+                        "Passcode wrapper salt is required for restore"
+                    }
+                    require(!wrapper.kdfParameters.isNullOrBlank()) {
+                        "Passcode wrapper KDF parameters are required for restore"
+                    }
+                }
+                "recovery-v1" -> {
+                    require(!wrapper.kdfParameters.isNullOrBlank()) {
+                        "Recovery wrapper parameters are required for restore"
+                    }
+                }
+            }
         }
+        require("pin-v1" in wrapperIds) { "PIN wrapper is required" }
+        require("pattern-v1" in wrapperIds) { "Pattern wrapper is required" }
         require("recovery-v1" in wrapperIds) { "Recovery wrapper is required" }
 
         val ids = mutableSetOf<String>()
@@ -63,16 +81,18 @@ internal data class VaultBackupManifest(
         const val FORMAT_VERSION = 1
         private val PORTABLE_WRAPPER_IDS = setOf("pin-v1", "pattern-v1", "recovery-v1")
         private val SHA256_PATTERN = Regex("^[a-fA-F0-9]{64}$")
-        private val ENTRY_NAME_PATTERN = Regex("^media/[A-Za-z0-9_-]{1,80}\\.bin$")
+        private val ENTRY_NAME_PATTERN = Regex("^media/[A-Za-z0-9_-]{1,80}\\\\.bin$")
     }
 }
 
-/** Contains only an already-encrypted wrapper; never a PIN, pattern or raw VMK. */
+/** All fields needed to recreate a wrapper; contains no PIN, pattern, or raw VMK. */
 internal data class PortableKeyWrapper(
     val wrapperId: String,
     val wrapperType: String,
     val formatVersion: Int,
-    val wrappedMasterKey: String
+    val wrappedMasterKey: String,
+    val saltBase64: String? = null,
+    val kdfParameters: String? = null
 )
 
 /** Metadata is separately VMK-encrypted; payload bytes remain AES-GCM ciphertext. */
