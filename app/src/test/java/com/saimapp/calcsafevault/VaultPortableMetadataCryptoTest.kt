@@ -32,8 +32,13 @@ class VaultPortableMetadataCryptoTest {
         val key = ByteArray(32) { (it * 2).toByte() }
         val encrypted = VaultPortableMetadataCrypto.encryptToBase64(key, "private metadata")
         val parts = encrypted.split(".")
-        val changedCiphertext = parts[2].dropLast(1) +
-            if (parts[2].last() == 'A') "B" else "A"
+        // Flip an actual ciphertext bit. Changing only the final Base64 character
+        // can alter unused padding bits without changing the decoded bytes.
+        val ciphertextBytes = java.util.Base64.getDecoder().decode(parts[2])
+        ciphertextBytes[0] = (ciphertextBytes[0].toInt() xor 0x01).toByte()
+        val changedCiphertext = java.util.Base64.getEncoder()
+            .withoutPadding()
+            .encodeToString(ciphertextBytes)
         val modified = listOf(parts[0], parts[1], changedCiphertext).joinToString(".")
 
         assertThrows(Exception::class.java) {
