@@ -8,8 +8,6 @@ class VaultBackupManifestTest {
         formatVersion = VaultBackupManifest.FORMAT_VERSION,
         createdAtMillis = 1_700_000_000_000L,
         keyWrappers = listOf(
-            PortableKeyWrapper("pin-v1", "pin", 1, "encrypted-pin-wrapper", "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000"),
-            PortableKeyWrapper("pattern-v1", "pattern", 1, "encrypted-pattern-wrapper", "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000"),
             PortableKeyWrapper("recovery-v1", "recovery", 1, "encrypted-recovery-wrapper", kdfParameters = "random-256-bit;AES-256-GCM")
         ),
         media = listOf(
@@ -44,6 +42,24 @@ class VaultBackupManifestTest {
         assertThrows(IllegalArgumentException::class.java) {
             validManifest.copy(keyWrappers = validManifest.keyWrappers
                 .filterNot { it.wrapperId == "recovery-v1" }).validate()
+        }
+    }
+
+    @Test
+    fun rejectsLowEntropyPinWrapperInPortableBackup() {
+        assertThrows(IllegalArgumentException::class.java) {
+            validManifest.copy(keyWrappers = validManifest.keyWrappers +
+                PortableKeyWrapper("pin-v1", "pin", 1, "offline-guessable-wrapper",
+                    "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000")).validate()
+        }
+    }
+
+    @Test
+    fun rejectsLowEntropyPatternWrapperInPortableBackup() {
+        assertThrows(IllegalArgumentException::class.java) {
+            validManifest.copy(keyWrappers = validManifest.keyWrappers +
+                PortableKeyWrapper("pattern-v1", "pattern", 1, "offline-guessable-wrapper",
+                    "c2FsdA", "PBKDF2-HMAC-SHA256;iterations=600000")).validate()
         }
     }
 
