@@ -5,9 +5,11 @@ package com.saimapp.calcsafevault
  * validated model: it does not read live Vault data, write an archive, or
  * change the database.
  *
- * Portable wrapper records must preserve all fields required to reconstruct
- * the existing PIN, pattern, and recovery wrappers on another installation.
- * Device-bound biometric wrappers are never portable.
+ * Only the high-entropy recovery wrapper is portable. PIN and pattern
+ * wrappers are deliberately omitted because their low-entropy secrets would
+ * permit offline guessing if a backup file were stolen. Restore unlocks the
+ * VMK with the Recovery Code, then creates fresh PIN, pattern, and biometric
+ * wrappers on the destination device.
  */
 internal data class VaultBackupManifest(
     val formatVersion: Int,
@@ -49,9 +51,9 @@ internal data class VaultBackupManifest(
                 }
             }
         }
-        require("pin-v1" in wrapperIds) { "PIN wrapper is required" }
-        require("pattern-v1" in wrapperIds) { "Pattern wrapper is required" }
-        require("recovery-v1" in wrapperIds) { "Recovery wrapper is required" }
+        require(wrapperIds == setOf("recovery-v1")) {
+            "A portable backup must contain only the Recovery Code wrapper"
+        }
 
         val ids = mutableSetOf<String>()
         val archiveNames = mutableSetOf<String>()
@@ -79,7 +81,7 @@ internal data class VaultBackupManifest(
 
     companion object {
         const val FORMAT_VERSION = 1
-        private val PORTABLE_WRAPPER_IDS = setOf("pin-v1", "pattern-v1", "recovery-v1")
+        private val PORTABLE_WRAPPER_IDS = setOf("recovery-v1")
         private val SHA256_PATTERN = Regex("^[a-fA-F0-9]{64}$")
         private val ENTRY_NAME_PATTERN = Regex("^media/[A-Za-z0-9_-]{1,80}\\.bin$")
     }
