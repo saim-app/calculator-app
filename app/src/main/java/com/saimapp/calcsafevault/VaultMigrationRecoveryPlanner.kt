@@ -44,7 +44,10 @@ internal object VaultMigrationRecoveryPlanner {
 
             // Keep the legacy source as rollback until a portable backup has
             // been independently restored and explicitly confirmed.
-            VaultMigrationStage.INDEX_SWITCHED -> WAIT_FOR_BACKUP_CONFIRMATION
+            VaultMigrationStage.INDEX_SWITCHED -> when {
+                sourceExists && targetExists -> WAIT_FOR_BACKUP_CONFIRMATION
+                else -> HOLD_FOR_MANUAL_REVIEW
+            }
 
             // This stage is accepted only as an already-completed historical
             // state; this planner does not perform source deletion.
