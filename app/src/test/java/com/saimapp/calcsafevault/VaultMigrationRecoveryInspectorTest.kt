@@ -1,0 +1,98 @@
+package com.saimapp.calcsafevault
+
+import android.content.Context
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * Verifies the journal-to-planner bridge using a disposable SQLite database
+ * and an in-memory file-presence fake. No real media files are accessed.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class VaultMigrationRecoveryInspectorTest {
+    private lateinit var context: Context
+    private lateinit var database: VaultIndexDatabase
+
+    @Before
+    fun setUp() {
+        context = RuntimeEnvironment.getApplication()
+        context.deleteDatabase(DATABASE_NAME)
+        database = VaultIndexDatabase(context)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        context.deleteDatabase(DATABASE_NAME)
+    }
+
+    @Test
+    fun inspectUsesPersistedJournalAndFilePresenceToChooseConservativeDecision() {
+        database.beginMediaMigration(entry())
+        val presentFiles = setOf("legacy-source.enc", "portable-target.enc")
+
+        val report = VaultMigrationRecoveryInspector(
+            database,
+            MigrationFilePresence { it in presentFiles }
+        ).inspect().single()
+
+        assertEquals("test-media-1", report.mediaId)
+        assertEquals(VaultMigrationStage.PREPARED, report.stage)
+        assertTrue(report.sourceExists)
+        assertTrue(report.targetExists)
+        assertEquals(
+            VaultMigrationRecoveryPlanner.HOLD_FOR_MANUAL_REVIEW,
+            report.decision
+        )
+    }
+
+    @Test
+    fun inspectDoesNotAdvanceOrClearTheJournal() {
+        database.beginMediaMigration(entry())
+        val inspector = VaultMigrationRecoveryInspector(
+            database,
+            MigrationFilePresence { fileName -> fileName == "legacy-source.enc" }
+        )
+
+        val first = inspector.inspect().single()
+        val second = inspector.inspect().single()
+
+        assertEquals(VaultMigrationRecoveryPlanner.START_COPY, first.decision)
+        assertEquals(first, second)
+        assertEquals(1, database.readMediaMigrations().size)
+        assertEquals(VaultMigrationStage.PREPARED, database.readMediaMigrations().single().stage)
+    }
+
+    @Test
+    fun inspectHoldsWhenSourceIsMissingInsteadOfSuggestingMutation() {
+        database.beginMediaMigration(entry())
+        val report = VaultMigrationRecoveryInspector(
+            database,
+            MigrationFilePresence { false }
+        ).inspect().single()
+
+        assertEquals(VaultMigrationRecoveryPlanner.HOLD_FOR_MANUAL_REVIEW, report.decision)
+        assertEquals(VaultMigrationStage.PREPARED, database.readMediaMigrations().single().stage)
+    }
+
+    private fun entry() = StoredMediaMigration(
+        mediaId = "test-media-1",
+        sourceFileName = "legacy-source.enc",
+        targetFileName = "portable-target.enc",
+        sourceFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+        targetFormatVersion = VaultMediaFormat.VMK_FORMAT_VERSION,
+        stage = VaultMigrationStage.PREPARED
+    )
+
+    private companion object {
+        const val DATABASE_NAME = "calcsafe_vault_index.db"
+    }
+}
