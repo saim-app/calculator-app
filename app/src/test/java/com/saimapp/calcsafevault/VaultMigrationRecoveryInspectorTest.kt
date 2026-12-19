@@ -1,8 +1,12 @@
 package com.saimapp.calcsafevault
 
 import android.content.Context
+import java.io.File
+import java.nio.file.Files
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -101,6 +105,60 @@ class VaultMigrationRecoveryInspectorTest {
         assertEquals(VaultMigrationRecoveryPlanner.HOLD_FOR_MANUAL_REVIEW, report.decision)
         assertEquals(VaultMigrationStage.PREPARED, database.readMediaMigrations().single().stage)
     }
+
+    @Test
+    fun inspectorDetectsRealPartialFileLeftBySimulatedCopyInterruption() {
+        val directory = Files.createTempDirectory("calcsafe-inspector-crash").toFile()
+        try {
+            val source = File(directory, "legacy-source.enc").apply {
+                writeBytes(ByteArray(8192) { (it * 13).toByte() })
+            }
+            val target = File(directory, "portable-target.enc")
+            val partial = File(directory, "portable-target.enc.partial")
+            val sourceBefore = source.readBytes()
+
+            database.beginMediaMigration(entry())
+
+            try {
+                VaultMigrationTestFileCopier.copyAndVerify(
+                    source = source,
+                    destination = target,
+                    masterKey = ByteArray(32) { 9 },
+                    afterPartialSync = { throw SimulatedProcessTermination() }
+                )
+            } catch (_: SimulatedProcessTermination) {
+                // Simulate the process stopping after the partial file was synced.
+            }
+
+            val report = VaultMigrationRecoveryInspector(
+                database,
+                MigrationFilePresence { fileName ->
+                    File(directory, fileName).isFile
+                }
+            ).inspect().single()
+
+            assertTrue(source.isFile)
+            assertArrayEquals(sourceBefore, source.readBytes())
+            assertTrue(partial.isFile)
+            assertTrue(partial.length() > 0L)
+            assertFalse(target.exists())
+            assertTrue(report.sourceExists)
+            assertFalse(report.targetExists)
+            assertTrue(report.partialExists)
+            assertEquals(
+                VaultMigrationRecoveryPlanner.HOLD_FOR_MANUAL_REVIEW,
+                report.decision
+            )
+            assertEquals(
+                VaultMigrationStage.PREPARED,
+                database.readMediaMigrations().single().stage
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private class SimulatedProcessTermination : Error()
 
     private fun entry() = StoredMediaMigration(
         mediaId = "test-media-1",
