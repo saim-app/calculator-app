@@ -88,6 +88,48 @@ class VaultMigrationTestFileCopierTest {
         }
     }
 
+    @Test
+    fun rejectsInvalidMasterKeyBeforeCreatingAnyCopy() {
+        val directory = Files.createTempDirectory("calcsafe-migration-key").toFile()
+        try {
+            val source = File(directory, "dummy-source.bin").apply { writeText("dummy") }
+            val destination = File(directory, "dummy-target.enc")
+
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                VaultMigrationTestFileCopier.copyAndVerify(source, destination, ByteArray(16))
+            }
+
+            assertTrue(source.isFile)
+            assertFalse(destination.exists())
+            assertFalse(File(directory, "dummy-target.enc.partial").exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToReuseAnExistingPartialFile() {
+        val directory = Files.createTempDirectory("calcsafe-migration-partial").toFile()
+        try {
+            val source = File(directory, "dummy-source.bin").apply { writeText("dummy") }
+            val destination = File(directory, "dummy-target.enc")
+            val partial = File(directory, "dummy-target.enc.partial").apply {
+                writeText("previous partial")
+            }
+            val partialBefore = partial.readBytes()
+
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                VaultMigrationTestFileCopier.copyAndVerify(source, destination, ByteArray(32) { 3 })
+            }
+
+            assertFalse(destination.exists())
+            assertArrayEquals(partialBefore, partial.readBytes())
+            assertTrue(source.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
