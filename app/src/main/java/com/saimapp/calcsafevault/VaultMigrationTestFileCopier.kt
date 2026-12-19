@@ -31,7 +31,8 @@ internal object VaultMigrationTestFileCopier {
         masterKey: ByteArray,
         verify: (ByteArray, ByteArray, ByteArray, String) -> ByteArray = { key, iv, encrypted, hash ->
             VaultPortableMediaVerifier.decryptAndVerify(key, iv, encrypted, hash)
-        }
+        },
+        afterPartialSync: () -> Unit = {}
     ): VerifiedCopy {
         require(source.isFile) { "Migration test source file does not exist" }
         require(source.length() <= MAX_PLAINTEXT_BYTES) { "Migration test source is too large" }
@@ -70,6 +71,10 @@ internal object VaultMigrationTestFileCopier {
                     output.fd.sync()
                 }
             }
+
+            // Test seam: simulate abrupt process termination after the partial
+            // file is durably flushed but before verification/publication.
+            afterPartialSync()
 
             val expectedHash = digest.digest()
             val encryptedBytes = partial.readBytes()
