@@ -1,6 +1,9 @@
 package com.saimapp.calcsafevault
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -57,6 +60,41 @@ class VaultMigrationJournalDatabaseTest {
     }
 
     @Test
+    fun upgradingVersionFiveDatabasePreservesVaultRecordsAndCreatesJournal() {
+        database?.close()
+        database = null
+        context.deleteDatabase(DATABASE_NAME)
+
+        val oldDatabase = VersionFiveDatabase(context)
+        oldDatabase.writableDatabase.insertOrThrow(
+            "vault_media",
+            null,
+            ContentValues().apply {
+                put("id", "existing-media")
+                put("metadata_blob", "encrypted-metadata-placeholder")
+                put("encrypted_file_name", "existing-media.enc")
+                put("created_at", 1234L)
+            }
+        )
+        oldDatabase.close()
+
+        val upgraded = VaultIndexDatabase(context)
+        database = upgraded
+
+        val existing = upgraded.readAll().single()
+        assertEquals("existing-media", existing.id)
+        assertEquals("encrypted-metadata-placeholder", existing.metadataBlob)
+        assertEquals("existing-media.enc", existing.encryptedFileName)
+        assertEquals(1234L, existing.createdAt)
+
+        upgraded.beginMediaMigration(testEntry())
+        assertEquals(
+            VaultMigrationStage.PREPARED,
+            upgraded.readMediaMigrations().single().stage
+        )
+    }
+
+    @Test
     fun invalidStageTransitionLeavesJournalAtLastCommittedStage() {
         val db = requireNotNull(database)
         db.beginMediaMigration(testEntry())
@@ -109,6 +147,41 @@ class VaultMigrationJournalDatabaseTest {
         targetFormatVersion = VaultMediaFormat.VMK_FORMAT_VERSION,
         stage = VaultMigrationStage.PREPARED
     )
+
+    private class VersionFiveDatabase(context: Context) :
+        SQLiteOpenHelper(context, DATABASE_NAME, null, 5) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE vault_media (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    metadata_blob TEXT NOT NULL,
+                    encrypted_file_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE vault_key_wrappers (
+                    wrapper_id TEXT PRIMARY KEY NOT NULL,
+                    wrapper_type TEXT NOT NULL,
+                    format_version INTEGER NOT NULL,
+                    salt_base64 TEXT,
+                    kdf_parameters TEXT,
+                    wrapped_master_key TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE vault_unlock_attempts (
+                    method TEXT PRIMARY KEY NOT NULL,
+                    failure_count INTEGER NOT NULL,
+                    locked_until INTEGER NOT NULL
+                )
+            """.trimIndent())
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
 
     private companion object {
         const val DATABASE_NAME = "calcsafe_vault_index.db"
