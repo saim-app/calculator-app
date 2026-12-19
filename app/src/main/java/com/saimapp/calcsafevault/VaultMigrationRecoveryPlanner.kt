@@ -22,8 +22,14 @@ internal object VaultMigrationRecoveryPlanner {
      * either file is complete or authentic; VERIFY_TARGET must perform GCM
      * authentication and plaintext hash verification before any index switch.
      */
-    fun plan(stage: String, sourceExists: Boolean, targetExists: Boolean): String {
+    fun plan(
+        stage: String,
+        sourceExists: Boolean,
+        targetExists: Boolean,
+        partialExists: Boolean = false
+    ): String {
         require(VaultMigrationStage.isKnown(stage)) { "Unknown migration stage" }
+        if (partialExists) return HOLD_FOR_MANUAL_REVIEW
 
         return when (stage) {
             VaultMigrationStage.PREPARED -> when {
