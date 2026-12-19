@@ -157,6 +157,35 @@ class VaultMigrationTestFileCopierTest {
         }
     }
 
+
+    @Test
+    fun verificationFailureDeletesPartialAndNeverPublishesDestination() {
+        val directory = Files.createTempDirectory("calcsafe-migration-verify-failure").toFile()
+        try {
+            val source = File(directory, "dummy-source.bin").apply {
+                writeBytes(ByteArray(4096) { (it * 3).toByte() })
+            }
+            val destination = File(directory, "dummy-target.enc")
+            val sourceBefore = source.readBytes()
+
+            org.junit.Assert.assertThrows(SecurityException::class.java) {
+                VaultMigrationTestFileCopier.copyAndVerify(
+                    source,
+                    destination,
+                    ByteArray(32) { 5 }
+                ) { _, _, _, _ ->
+                    throw SecurityException("Injected verification failure for test")
+                }
+            }
+
+            assertArrayEquals(sourceBefore, source.readBytes())
+            assertFalse(destination.exists())
+            assertFalse(File(directory, "dummy-target.enc.partial").exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
