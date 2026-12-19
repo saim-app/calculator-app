@@ -186,6 +186,41 @@ class VaultMigrationTestFileCopierTest {
         }
     }
 
+    @Test
+    fun abruptTerminationAfterPartialSyncLeavesSourceAndPartialForRecoveryInspection() {
+        val directory = Files.createTempDirectory("calcsafe-migration-crash").toFile()
+        try {
+            val source = File(directory, "dummy-source.bin").apply {
+                writeBytes(ByteArray(8192) { (it * 11).toByte() })
+            }
+            val destination = File(directory, "dummy-target.enc")
+            val partial = File(directory, "dummy-target.enc.partial")
+            val sourceBefore = source.readBytes()
+            var terminationObserved = false
+
+            try {
+                VaultMigrationTestFileCopier.copyAndVerify(
+                    source,
+                    destination,
+                    ByteArray(32) { 6 },
+                    afterPartialSync = { throw SimulatedProcessTermination() }
+                )
+            } catch (_: SimulatedProcessTermination) {
+                terminationObserved = true
+            }
+
+            assertTrue(terminationObserved)
+            assertArrayEquals(sourceBefore, source.readBytes())
+            assertTrue(partial.isFile)
+            assertTrue(partial.length() > 0L)
+            assertFalse(destination.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private class SimulatedProcessTermination : Error()
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
