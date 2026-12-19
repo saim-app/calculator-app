@@ -172,10 +172,11 @@ class VaultMigrationTestFileCopierTest {
                 VaultMigrationTestFileCopier.copyAndVerify(
                     source,
                     destination,
-                    ByteArray(32) { 5 }
-                ) { _, _, _, _ ->
-                    throw SecurityException("Injected verification failure for test")
-                }
+                    ByteArray(32) { 5 },
+                    verify = { _, _, _, _ ->
+                        throw SecurityException("Injected verification failure for test")
+                    }
+                )
             }
 
             assertArrayEquals(sourceBefore, source.readBytes())
