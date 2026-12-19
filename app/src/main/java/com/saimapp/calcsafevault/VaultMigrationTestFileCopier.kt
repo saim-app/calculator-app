@@ -73,19 +73,22 @@ internal object VaultMigrationTestFileCopier {
 
             val expectedHash = digest.digest()
             val encryptedBytes = partial.readBytes()
-            val verifiedPlaintext = verify(
-                masterKey,
-                session.iv,
-                encryptedBytes,
-                expectedHash.toHexString()
-            )
+            val verifiedPlaintext = try {
+                verify(
+                    masterKey,
+                    session.iv,
+                    encryptedBytes,
+                    expectedHash.toHexString()
+                )
+            } finally {
+                encryptedBytes.fill(0)
+            }
             try {
                 check(verifiedPlaintext.size.toLong() == plaintextBytes) {
                     "Migration test copy length did not match"
                 }
             } finally {
                 verifiedPlaintext.fill(0)
-                encryptedBytes.fill(0)
             }
 
             check(partial.renameTo(destination)) {
