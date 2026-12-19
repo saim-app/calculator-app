@@ -25,7 +25,14 @@ internal object VaultMigrationTestFileCopier {
         val plaintextBytes: Long
     )
 
-    fun copyAndVerify(source: File, destination: File, masterKey: ByteArray): VerifiedCopy {
+    fun copyAndVerify(
+        source: File,
+        destination: File,
+        masterKey: ByteArray,
+        verify: (ByteArray, ByteArray, ByteArray, String) -> ByteArray = { key, iv, encrypted, hash ->
+            VaultPortableMediaVerifier.decryptAndVerify(key, iv, encrypted, hash)
+        }
+    ): VerifiedCopy {
         require(source.isFile) { "Migration test source file does not exist" }
         require(source.length() <= MAX_PLAINTEXT_BYTES) { "Migration test source is too large" }
         require(masterKey.size == 32) { "Vault master key must be 256 bits" }
@@ -66,7 +73,7 @@ internal object VaultMigrationTestFileCopier {
 
             val expectedHash = digest.digest()
             val encryptedBytes = partial.readBytes()
-            val verifiedPlaintext = VaultPortableMediaVerifier.decryptAndVerify(
+            val verifiedPlaintext = verify(
                 masterKey,
                 session.iv,
                 encryptedBytes,
