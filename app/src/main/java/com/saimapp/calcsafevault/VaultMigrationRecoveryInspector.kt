@@ -16,6 +16,7 @@ internal data class VaultMigrationRecoveryReport(
     val stage: String,
     val sourceExists: Boolean,
     val targetExists: Boolean,
+    val partialExists: Boolean,
     val decision: String
 )
 
@@ -31,13 +32,15 @@ internal class VaultMigrationRecoveryInspector(
         journal.readMediaMigrations().map { entry ->
             val sourceExists = filePresence.exists(entry.sourceFileName)
             val targetExists = filePresence.exists(entry.targetFileName)
+            val partialExists = filePresence.exists(entry.targetFileName + ".partial")
             VaultMigrationRecoveryReport(
                 mediaId = entry.mediaId,
                 stage = entry.stage,
                 sourceExists = sourceExists,
                 targetExists = targetExists,
+                partialExists = partialExists,
                 decision = VaultMigrationRecoveryPlanner.plan(
-                    entry.stage, sourceExists, targetExists
+                    entry.stage, sourceExists, targetExists, partialExists
                 )
             )
         }
