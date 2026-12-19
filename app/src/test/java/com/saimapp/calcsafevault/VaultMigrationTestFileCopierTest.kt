@@ -2,6 +2,7 @@ package com.saimapp.calcsafevault
 
 import java.io.File
 import java.nio.file.Files
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -125,6 +126,32 @@ class VaultMigrationTestFileCopierTest {
             assertFalse(destination.exists())
             assertArrayEquals(partialBefore, partial.readBytes())
             assertTrue(source.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun rejectsOversizedSourceBeforeCreatingPartialOrDestination() {
+        val directory = Files.createTempDirectory("calcsafe-migration-oversized").toFile()
+        try {
+            val source = File(directory, "dummy-source.bin")
+            RandomAccessFile(source, "rw").use { file ->
+                file.setLength(128L * 1024L * 1024L)
+            }
+            val destination = File(directory, "dummy-target.enc")
+
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                VaultMigrationTestFileCopier.copyAndVerify(
+                    source, destination, ByteArray(32) { 4 }
+                )
+            }
+
+            assertTrue(source.isFile)
+            assertEquals(128L * 1024L * 1024L, source.length())
+            assertFalse(destination.exists())
+            assertFalse(File(directory, "dummy-target.enc.partial").exists())
         } finally {
             directory.deleteRecursively()
         }
