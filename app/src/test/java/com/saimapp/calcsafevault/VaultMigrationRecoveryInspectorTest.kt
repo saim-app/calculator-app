@@ -72,6 +72,25 @@ class VaultMigrationRecoveryInspectorTest {
     }
 
     @Test
+    fun inspectHoldsWhenPartialTargetFileExists() {
+        database.beginMediaMigration(entry())
+        val report = VaultMigrationRecoveryInspector(
+            database,
+            MigrationFilePresence { fileName ->
+                fileName == "legacy-source.enc" || fileName == "portable-target.enc.partial"
+            }
+        ).inspect().single()
+
+        assertTrue(report.sourceExists)
+        assertTrue(report.partialExists)
+        assertEquals(
+            VaultMigrationRecoveryPlanner.HOLD_FOR_MANUAL_REVIEW,
+            report.decision
+        )
+        assertEquals(VaultMigrationStage.PREPARED, database.readMediaMigrations().single().stage)
+    }
+
+    @Test
     fun inspectHoldsWhenSourceIsMissingInsteadOfSuggestingMutation() {
         database.beginMediaMigration(entry())
         val report = VaultMigrationRecoveryInspector(
