@@ -130,6 +130,11 @@ class VaultMigrationRecoveryInspectorTest {
                 // Simulate the process stopping after the partial file was synced.
             }
 
+            // Simulate a fresh process: close and reopen the SQLite helper
+            // before asking the inspector to recover from the on-disk partial.
+            database.close()
+            database = VaultIndexDatabase(context)
+
             val report = VaultMigrationRecoveryInspector(
                 database,
                 MigrationFilePresence { fileName ->
