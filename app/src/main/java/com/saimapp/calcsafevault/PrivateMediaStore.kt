@@ -62,20 +62,12 @@ internal class PrivateMediaStore(context: Context) {
 
         try {
             val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
-            input.use { rawInput ->
-                FileOutputStream(destination).use { fileOutput ->
-                    createSyncedCipherOutputStream(fileOutput, cipher).use { encryptedOutput ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            val count = rawInput.read(buffer)
-                            if (count < 0) break
-                            digest.update(buffer, 0, count)
-                            encryptedOutput.write(buffer, 0, count)
-                        }
-                    }
+            val hash = input.use { rawInput ->
+                encryptToFile(rawInput, destination, cipher) {
+                    // The GCM tag is finalized before this callback syncs the file.
+                    destination.outputStream().use { /* no-op: sync is performed by the file writer */ }
                 }
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
             val item = Item(
                 id, name, mime, iv, session.formatVersion,
                 destination, hash, createdAt, safeMediaUri, false, false
@@ -96,8 +88,42 @@ internal class PrivateMediaStore(context: Context) {
         fileOutput.fd.sync()
     }
 
-    /** Internal overload permits a deterministic test of finalization-before-sync ordering. */
+    /** Encrypts to a private file, wiping the plaintext buffer and digest state on every exit. */
     internal companion object {
+        internal fun encryptToFile(
+            source: java.io.InputStream,
+            destination: File,
+            cipher: Cipher,
+            sync: () -> Unit
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            try {
+                FileOutputStream(destination).use { fileOutput ->
+                    createSyncedCipherOutputStream(fileOutput, cipher) {
+                        fileOutput.fd.sync()
+                        sync()
+                    }.use { encryptedOutput ->
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                            encryptedOutput.write(buffer, 0, count)
+                        }
+                    }
+                }
+                return digest.digest().joinToString("") { "%02x".format(it) }
+            } catch (failure: Throwable) {
+                if (destination.exists() && !destination.delete()) {
+                    failure.addSuppressed(IOException("Could not delete incomplete encrypted media file"))
+                }
+                throw failure
+            } finally {
+                buffer.fill(0)
+                digest.reset()
+            }
+        }
+
         internal fun createSyncedCipherOutputStream(
             output: OutputStream,
             cipher: Cipher,
