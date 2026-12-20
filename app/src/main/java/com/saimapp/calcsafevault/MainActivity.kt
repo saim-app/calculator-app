@@ -896,32 +896,59 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForImport() {
-        val uris = selectedUris
+        val uris = selectedUris.toList()
         if (uris.isEmpty()) return
         authenticateWithMasterKey(
             "Authenticate once to encrypt ${uris.size} selected file(s)",
             onAuthenticated = { masterKey ->
                 selectedUris = emptyList()
-                var savedCount = 0
-                val failures = mutableListOf<String>()
-                uris.forEach { uri ->
-                    try {
-                        val mediaUri = try { MediaStore.getMediaUri(this, uri) } catch (_: Exception) { null }
-                        val session = VaultMediaCipherFactory.createEncryptSession(masterKey)
-                        privateMediaStore.importEncrypted(
-                            uri, mediaUri, contentResolver, VaultMediaCipherSession.vmk(session.cipher)
-                        )
-                        savedCount++
-                    } catch (error: Exception) {
-                        failures.add("${uri.lastPathSegment ?: "Selected file"}: ${error.message ?: "Import failed"}")
+                // The authentication callback clears its key as soon as it returns.
+                // Keep a private worker copy and clear it after all selected files finish.
+                val keyCopy = masterKey.clone()
+                statusText.text = "Encrypting ${uris.size} selected file(s). Please keep CalcSafe open."
+                try {
+                    unlockExecutor.execute {
+                        var savedCount = 0
+                        val failures = mutableListOf<String>()
+                        try {
+                            uris.forEach { uri ->
+                                try {
+                                    val mediaUri = try {
+                                        MediaStore.getMediaUri(this, uri)
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                    val session = VaultMediaCipherFactory.createEncryptSession(keyCopy)
+                                    privateMediaStore.importEncrypted(
+                                        uri,
+                                        mediaUri,
+                                        contentResolver,
+                                        VaultMediaCipherSession.vmk(session.cipher)
+                                    )
+                                    savedCount++
+                                } catch (error: Exception) {
+                                    failures.add(
+                                        "${uri.lastPathSegment ?: "Selected file"}: ${error.message ?: "Import failed"}"
+                                    )
+                                }
+                            }
+                        } finally {
+                            keyCopy.fill(0)
+                        }
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            statusText.text = if (failures.isEmpty()) {
+                                "$savedCount file(s) encrypted and saved. Original files were NOT changed."
+                            } else {
+                                "$savedCount file(s) saved. ${failures.size} file(s) failed:\\n${failures.joinToString("\\n")}"
+                            }
+                            refreshSavedItems()
+                        }
                     }
+                } catch (error: RuntimeException) {
+                    keyCopy.fill(0)
+                    statusText.text = "Import could not start. No selected file was changed. ${error.message ?: ""}"
                 }
-                statusText.text = if (failures.isEmpty()) {
-                    "$savedCount file(s) encrypted and saved. Original files were NOT changed."
-                } else {
-                    "$savedCount file(s) saved. ${failures.size} file(s) failed:\\n${failures.joinToString("\\n")}"
-                }
-                refreshSavedItems()
             },
             onCancelled = { message ->
                 selectedUris = emptyList()
