@@ -86,6 +86,23 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
+    /**
+     * Finalize the authenticated cipher first, then sync the completed encrypted
+     * bytes before the caller closes the underlying file and writes the index row.
+     */
+    private fun createSyncedCipherOutputStream(
+        fileOutput: FileOutputStream,
+        cipher: Cipher
+    ): CipherOutputStream {
+        val syncOnClose = object : java.io.FilterOutputStream(fileOutput) {
+            override fun close() {
+                flush()
+                fileOutput.fd.sync()
+            }
+        }
+        return CipherOutputStream(syncOnClose, cipher)
+    }
+
     /** Decrypts metadata in memory and ignores missing/corrupt file references. */
     fun listItems(): List<Item> = index.readAll().mapNotNull { record ->
         val encryptedFile = File(root, record.encryptedFileName)
