@@ -37,6 +37,32 @@ class PrivateMediaStoreSyncTest {
     }
 
     @Test
+    fun syncFailureDeletesIncompleteEncryptedFile() {
+        val key = SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key)
+        }
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-import-cleanup").toFile()
+        val destination = java.io.File(directory, "partial.bin")
+        val failure = IOException("simulated post-finalization sync failure")
+
+        try {
+            val error = org.junit.Assert.assertThrows(IOException::class.java) {
+                PrivateMediaStore.encryptToFile(
+                    java.io.ByteArrayInputStream("sensitive plaintext".toByteArray()),
+                    destination,
+                    cipher
+                ) { throw failure }
+            }
+
+            assertEquals(failure.message, error.message)
+            assertTrue("incomplete encrypted file must be deleted", !destination.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun syncFailureIsPropagatedWhenCipherOutputCloses() {
         val key = SecretKeySpec(ByteArray(32), "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
