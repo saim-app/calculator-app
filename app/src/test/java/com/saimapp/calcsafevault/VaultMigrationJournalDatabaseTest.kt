@@ -95,6 +95,63 @@ class VaultMigrationJournalDatabaseTest {
     }
 
     @Test
+    fun upgradingVersionFourDatabasePreservesRecordsAndCreatesNewTables() {
+        database?.close()
+        database = null
+        context.deleteDatabase(DATABASE_NAME)
+
+        val oldDatabase = VersionFourDatabase(context)
+        oldDatabase.writableDatabase.insertOrThrow(
+            "vault_media",
+            null,
+            ContentValues().apply {
+                put("id", "version-four-media")
+                put("metadata_blob", "version-four-encrypted-metadata")
+                put("encrypted_file_name", "version-four-media.enc")
+                put("created_at", 2468L)
+            }
+        )
+        oldDatabase.writableDatabase.insertOrThrow(
+            "vault_key_wrappers",
+            null,
+            ContentValues().apply {
+                put("wrapper_id", "pin-v1")
+                put("wrapper_type", "pin")
+                put("format_version", 2)
+                put("salt_base64", "test-salt")
+                put("kdf_parameters", "test-kdf")
+                put("wrapped_master_key", "version-four-wrapped-key")
+                put("created_at", 3579L)
+            }
+        )
+        oldDatabase.close()
+
+        val upgraded = VaultIndexDatabase(context)
+        database = upgraded
+
+        val media = upgraded.readAll().single()
+        assertEquals("version-four-media", media.id)
+        assertEquals("version-four-encrypted-metadata", media.metadataBlob)
+        assertEquals("version-four-media.enc", media.encryptedFileName)
+        assertEquals(2468L, media.createdAt)
+
+        val wrapper = upgraded.readMasterKeyWrappers().single()
+        assertEquals("pin-v1", wrapper.wrapperId)
+        assertEquals("pin", wrapper.wrapperType)
+        assertEquals(2, wrapper.formatVersion)
+        assertEquals("test-salt", wrapper.saltBase64)
+        assertEquals("test-kdf", wrapper.kdfParameters)
+        assertEquals("version-four-wrapped-key", wrapper.wrappedMasterKey)
+
+        assertEquals(UnlockAttemptState(0, 0L), upgraded.readUnlockAttempt("pin"))
+        upgraded.beginMediaMigration(testEntry())
+        assertEquals(
+            VaultMigrationStage.PREPARED,
+            upgraded.readMediaMigrations().single().stage
+        )
+    }
+
+    @Test
     fun upgradingVersionThreeDatabasePreservesMediaAndMigratesLegacyKeyWrapper() {
         database?.close()
         database = null
@@ -198,6 +255,34 @@ class VaultMigrationJournalDatabaseTest {
         targetFormatVersion = VaultMediaFormat.VMK_FORMAT_VERSION,
         stage = VaultMigrationStage.PREPARED
     )
+
+    private class VersionFourDatabase(context: Context) :
+        SQLiteOpenHelper(context, DATABASE_NAME, null, 4) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE vault_media (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    metadata_blob TEXT NOT NULL,
+                    encrypted_file_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE vault_key_wrappers (
+                    wrapper_id TEXT PRIMARY KEY NOT NULL,
+                    wrapper_type TEXT NOT NULL,
+                    format_version INTEGER NOT NULL,
+                    salt_base64 TEXT,
+                    kdf_parameters TEXT,
+                    wrapped_master_key TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
 
     private class VersionThreeDatabase(context: Context) :
         SQLiteOpenHelper(context, DATABASE_NAME, null, 3) {
