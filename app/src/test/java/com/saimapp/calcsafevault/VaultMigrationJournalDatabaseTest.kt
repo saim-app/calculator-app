@@ -95,6 +95,57 @@ class VaultMigrationJournalDatabaseTest {
     }
 
     @Test
+    fun upgradingVersionThreeDatabasePreservesMediaAndMigratesLegacyKeyWrapper() {
+        database?.close()
+        database = null
+        context.deleteDatabase(DATABASE_NAME)
+
+        val oldDatabase = VersionThreeDatabase(context)
+        oldDatabase.writableDatabase.insertOrThrow(
+            "vault_media",
+            null,
+            ContentValues().apply {
+                put("id", "legacy-media")
+                put("metadata_blob", "encrypted-metadata-placeholder")
+                put("encrypted_file_name", "legacy-media.enc")
+                put("created_at", 4321L)
+            }
+        )
+        oldDatabase.writableDatabase.insertOrThrow(
+            "vault_key_wrappers",
+            null,
+            ContentValues().apply {
+                put("wrapper_id", 1)
+                put("format_version", 1)
+                put("wrapped_master_key", "legacy-wrapped-key-placeholder")
+                put("created_at", 5678L)
+            }
+        )
+        oldDatabase.close()
+
+        val upgraded = VaultIndexDatabase(context)
+        database = upgraded
+
+        val media = upgraded.readAll().single()
+        assertEquals("legacy-media", media.id)
+        assertEquals("encrypted-metadata-placeholder", media.metadataBlob)
+        assertEquals("legacy-media.enc", media.encryptedFileName)
+        assertEquals(4321L, media.createdAt)
+
+        val wrapper = upgraded.readMasterKeyWrappers().single()
+        assertEquals("biometric-v1", wrapper.wrapperId)
+        assertEquals("biometric", wrapper.wrapperType)
+        assertEquals(1, wrapper.formatVersion)
+        assertEquals("legacy-wrapped-key-placeholder", wrapper.wrappedMasterKey)
+
+        upgraded.beginMediaMigration(testEntry())
+        assertEquals(
+            VaultMigrationStage.PREPARED,
+            upgraded.readMediaMigrations().single().stage
+        )
+    }
+
+    @Test
     fun invalidStageTransitionLeavesJournalAtLastCommittedStage() {
         val db = requireNotNull(database)
         db.beginMediaMigration(testEntry())
@@ -147,6 +198,31 @@ class VaultMigrationJournalDatabaseTest {
         targetFormatVersion = VaultMediaFormat.VMK_FORMAT_VERSION,
         stage = VaultMigrationStage.PREPARED
     )
+
+    private class VersionThreeDatabase(context: Context) :
+        SQLiteOpenHelper(context, DATABASE_NAME, null, 3) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE vault_media (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    metadata_blob TEXT NOT NULL,
+                    encrypted_file_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE vault_key_wrappers (
+                    wrapper_id INTEGER PRIMARY KEY CHECK(wrapper_id = 1),
+                    format_version INTEGER NOT NULL,
+                    wrapped_master_key TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+            """.trimIndent())
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
 
     private class VersionFiveDatabase(context: Context) :
         SQLiteOpenHelper(context, DATABASE_NAME, null, 5) {
