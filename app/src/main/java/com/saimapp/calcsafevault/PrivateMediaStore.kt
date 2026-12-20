@@ -49,7 +49,6 @@ internal class PrivateMediaStore(context: Context) {
         val mime = resolver.getType(source) ?: "application/octet-stream"
         val id = UUID.randomUUID().toString()
         val destination = File(root, id + ".bin")
-        val digest = MessageDigest.getInstance("SHA-256")
         val iv = cipher.iv ?: error("Keystore did not provide a GCM IV")
         val createdAt = System.currentTimeMillis()
 
@@ -63,10 +62,7 @@ internal class PrivateMediaStore(context: Context) {
         try {
             val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
             val hash = input.use { rawInput ->
-                encryptToFile(rawInput, destination, cipher) {
-                    // The GCM tag is finalized before this callback syncs the file.
-                    destination.outputStream().use { /* no-op: sync is performed by the file writer */ }
-                }
+                encryptToFile(rawInput, destination, cipher) { /* test hook; file is already synced */ }
             }
             val item = Item(
                 id, name, mime, iv, session.formatVersion,
