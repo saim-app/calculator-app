@@ -8,6 +8,8 @@ import android.util.Base64
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
@@ -86,21 +88,29 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
-    /**
-     * Finalize the authenticated cipher first, then sync the completed encrypted
-     * bytes before the caller closes the underlying file and writes the index row.
-     */
+    /** Finalize GCM output, then sync ciphertext before the index can reference it. */
     private fun createSyncedCipherOutputStream(
         fileOutput: FileOutputStream,
         cipher: Cipher
-    ): CipherOutputStream {
-        val syncOnClose = object : java.io.FilterOutputStream(fileOutput) {
-            override fun close() {
-                flush()
-                fileOutput.fd.sync()
+    ): CipherOutputStream = createSyncedCipherOutputStream(fileOutput, cipher) {
+        fileOutput.fd.sync()
+    }
+
+    /** Internal overload permits a deterministic test of finalization-before-sync ordering. */
+    internal companion object {
+        internal fun createSyncedCipherOutputStream(
+            output: OutputStream,
+            cipher: Cipher,
+            sync: () -> Unit
+        ): CipherOutputStream {
+            val syncOnClose = object : FilterOutputStream(output) {
+                override fun close() {
+                    flush()
+                    sync()
+                }
             }
+            return CipherOutputStream(syncOnClose, cipher)
         }
-        return CipherOutputStream(syncOnClose, cipher)
     }
 
     /** Decrypts metadata in memory and ignores missing/corrupt file references. */
@@ -161,7 +171,6 @@ internal class PrivateMediaStore(context: Context) {
     fun markSourceHidden(item: Item) {
         require(item.integrityVerified) { "The encrypted copy has not passed integrity verification" }
         require(!item.sourceMediaUri.isNullOrBlank()) { "No supported Gallery media item is linked" }
-        // Keep the MediaStore URI encrypted in metadata so a later Unhide can restore it.
         val hidden = item.copy(sourceHidden = true)
         check(index.updateMetadataBlob(item.id, encodeMetadata(hidden)) == 1) {
             "Vault record could not be updated after Gallery trash confirmation"
@@ -178,10 +187,7 @@ internal class PrivateMediaStore(context: Context) {
         }
     }
 
-    /**
-     * Decrypts into a temporary app-private file, validates the GCM tag and
-     * compares the plaintext SHA-256 before making the preview file available.
-     */
+    /** Decrypts into a temporary app-private file, validates GCM and plaintext SHA-256. */
     fun decryptAndVerifyToCache(item: Item, cacheDir: File, session: VaultMediaCipherSession): File {
         session.requireMatches(item.mediaFormatVersion)
         val cipher = session.cipher
