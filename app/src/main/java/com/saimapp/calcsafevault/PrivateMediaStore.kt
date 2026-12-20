@@ -62,7 +62,7 @@ internal class PrivateMediaStore(context: Context) {
             val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
             input.use { rawInput ->
                 FileOutputStream(destination).use { fileOutput ->
-                    CipherOutputStream(fileOutput, cipher).use { encryptedOutput ->
+                    createSyncedCipherOutputStream(fileOutput, cipher).use { encryptedOutput ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         while (true) {
                             val count = rawInput.read(buffer)
