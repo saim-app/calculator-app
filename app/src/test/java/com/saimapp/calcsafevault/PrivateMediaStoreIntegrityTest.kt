@@ -402,4 +402,59 @@ class PrivateMediaStoreIntegrityTest {
         }
     }
 
+
+    @Test
+    fun validNewPreviewReplacesPreviouslyVerifiedPreview() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-replace-old-preview").toFile()
+        val encryptedFile = File(directory, "new-ciphertext.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 71).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 15).toByte() }
+        val newPlaintext = "new verified preview replaces old cached content".toByteArray()
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val ciphertext = encrypt.doFinal(newPlaintext)
+        encryptedFile.writeBytes(ciphertext)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "replace-existing-preview-item",
+            displayName = "dummy.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(newPlaintext).joinToString("") { "%02x".format(it) },
+            createdAt = 8L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+        val previousPreview = File(cacheDirectory, "vault-preview-${item.id}")
+        previousPreview.writeText("old verified preview")
+
+        try {
+            val preview = store.decryptAndVerifyToCache(
+                item,
+                cacheDirectory,
+                VaultMediaCipherSession.legacy(decrypt)
+            )
+
+            assertTrue("replacement preview must exist", preview.isFile)
+            assertArrayEquals("new verified bytes must replace old preview",
+                newPlaintext, preview.readBytes())
+            assertFalse("partial file must not remain",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertArrayEquals("encrypted source must remain unchanged",
+                ciphertext, encryptedFile.readBytes())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
