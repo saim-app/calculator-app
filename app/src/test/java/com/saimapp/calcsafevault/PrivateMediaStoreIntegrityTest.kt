@@ -117,4 +117,63 @@ class PrivateMediaStoreIntegrityTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun corruptedGcmAuthenticationTagDeletesPartiallyDecryptedPlaintext() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-gcm-tag-failure").toFile()
+        val encryptedFile = File(directory, "gcm-tag-corrupted.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 17).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 21).toByte() }
+        val plaintext = ByteArray(8192) { (it % 251).toByte() }
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val ciphertextAndTag = encrypt.doFinal(plaintext)
+        ciphertextAndTag[ciphertextAndTag.lastIndex] =
+            (ciphertextAndTag.last().toInt() xor 0x40).toByte()
+        encryptedFile.writeBytes(ciphertextAndTag)
+
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "gcm-tag-failure-test-item",
+            displayName = "private-test.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(plaintext).joinToString("") { "%02x".format(it) },
+            createdAt = 3L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            org.junit.Assert.assertThrows(Exception::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            assertFalse("partial plaintext must be deleted after GCM tag failure",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertFalse("verified preview must not be created after GCM tag failure",
+                File(cacheDirectory, "vault-preview-${item.id}").exists())
+            assertTrue("encrypted source must remain untouched after failed verification",
+                encryptedFile.isFile)
+            assertTrue("encrypted source bytes must remain unchanged",
+                encryptedFile.readBytes().contentEquals(ciphertextAndTag))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
