@@ -60,21 +60,27 @@ internal class PrivateMediaStore(context: Context) {
                 it.lastPathSegment?.toLongOrNull() != null
         }?.toString()
 
-        try {
-            val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
-            val hash = input.use { rawInput ->
-                encryptToFile(rawInput, destination, cipher) { /* test hook; file is already synced */ }
+        val input = resolver.openInputStream(source) ?: error("Cannot open selected file")
+        val (_, item) = commitEncryptedImport(
+            destination,
+            encrypt = {
+                input.use { rawInput ->
+                    encryptToFile(rawInput, destination, cipher) { /* file is already synced */ }
+                }
+            },
+            saveIndex = { hash ->
+                val candidate = Item(
+                    id, name, mime, iv, session.formatVersion,
+                    destination, hash, createdAt, safeMediaUri, false, false
+                )
+                index.save(
+                    candidate.id, encodeMetadata(candidate),
+                    candidate.encryptedFile.name, candidate.createdAt
+                )
+                candidate
             }
-            val item = Item(
-                id, name, mime, iv, session.formatVersion,
-                destination, hash, createdAt, safeMediaUri, false, false
-            )
-            index.save(item.id, encodeMetadata(item), item.encryptedFile.name, item.createdAt)
-            return item
-        } catch (error: Exception) {
-            destination.delete()
-            throw error
-        }
+        )
+        return item
     }
 
     /** Finalize GCM output, then sync ciphertext before the index can reference it. */
@@ -87,6 +93,23 @@ internal class PrivateMediaStore(context: Context) {
 
     /** Encrypts to a private file, wiping the plaintext buffer and digest state on every exit. */
     internal companion object {
+        /** Delete the encrypted target if the index commit fails after encryption. */
+        internal fun <T> commitEncryptedImport(
+            destination: File,
+            encrypt: () -> String,
+            saveIndex: (String) -> T
+        ): Pair<String, T> {
+            try {
+                val hash = encrypt()
+                return hash to saveIndex(hash)
+            } catch (failure: Exception) {
+                if (destination.exists() && !destination.delete()) {
+                    failure.addSuppressed(IOException("Could not delete encrypted file after index commit failure"))
+                }
+                throw failure
+            }
+        }
+
         internal fun encryptToFile(
             source: java.io.InputStream,
             destination: File,
