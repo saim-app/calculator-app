@@ -132,6 +132,54 @@ class VaultMigrationJournalDatabaseTest {
     }
 
     @Test
+    fun successfulEncryptedImportPersistsIndexRecordAfterDatabaseReopen() {
+        val db = requireNotNull(database)
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-successful-import").toFile()
+        val destination = java.io.File(directory, "verified-media.bin")
+        val plaintext = "successful encrypted test media".toByteArray()
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "AES")
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        }
+
+        try {
+            val (hash, record) = PrivateMediaStore.commitEncryptedImport(
+                destination,
+                encrypt = {
+                    PrivateMediaStore.encryptToFile(
+                        java.io.ByteArrayInputStream(plaintext),
+                        destination,
+                        cipher
+                    ) { }
+                },
+                saveIndex = { digest ->
+                    db.save("successful-media", digest, destination.name, 7890L)
+                    db.readAll().single()
+                }
+            )
+
+            assertTrue("completed encrypted file must exist", destination.isFile)
+            assertEquals(hash, record.metadataBlob)
+            assertEquals("successful-media", record.id)
+            assertEquals(destination.name, record.encryptedFileName)
+
+            db.close()
+            database = null
+            val reopened = VaultIndexDatabase(context)
+            database = reopened
+
+            val persisted = reopened.readAll().single()
+            assertEquals("successful-media", persisted.id)
+            assertEquals(hash, persisted.metadataBlob)
+            assertEquals(destination.name, persisted.encryptedFileName)
+            assertEquals(7890L, persisted.createdAt)
+            assertTrue("encrypted media file must remain available", destination.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun preparedJournalSurvivesHelperCloseAndReopen() {
         val first = requireNotNull(database)
         first.beginMediaMigration(testEntry())
