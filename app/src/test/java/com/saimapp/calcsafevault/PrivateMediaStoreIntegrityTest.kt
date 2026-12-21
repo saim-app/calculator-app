@@ -543,8 +543,12 @@ class PrivateMediaStoreIntegrityTest {
         val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         }
+        val previewId = java.util.UUID.randomUUID().toString()
+        val previousPreview = File(cacheDirectory, "vault-preview-$previewId")
+        val previousPreviewBytes = "previous verified preview".toByteArray()
+        previousPreview.writeBytes(previousPreviewBytes)
         val item = PrivateMediaStore.Item(
-            id = java.util.UUID.randomUUID().toString(),
+            id = previewId,
             displayName = "missing-source.bin",
             mimeType = "application/octet-stream",
             iv = iv,
@@ -565,6 +569,12 @@ class PrivateMediaStoreIntegrityTest {
                     VaultMediaCipherSession.legacy(decrypt)
                 )
             }
+
+            assertArrayEquals(
+                "failed source open must preserve the previously verified preview",
+                previousPreviewBytes,
+                previousPreview.readBytes()
+            )
 
             val stalePreview = File(cacheDirectory, "vault-preview-${item.id}.partial")
                 .apply { writeText("dummy stale preview") }
