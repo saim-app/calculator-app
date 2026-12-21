@@ -6,6 +6,7 @@ import java.nio.file.Files
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +18,61 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PrivateMediaStoreIntegrityTest {
+
+
+    @Test
+    fun validGcmMediaDecryptsToExactVerifiedPreviewAndPreservesCiphertext() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-valid-preview").toFile()
+        val encryptedFile = File(directory, "valid-media.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 31).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 9).toByte() }
+        val plaintext = ByteArray(24_000) { ((it * 7) % 251).toByte() }
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val ciphertext = encrypt.doFinal(plaintext)
+        encryptedFile.writeBytes(ciphertext)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val expectedHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(plaintext).joinToString("") { "%02x".format(it) }
+        val item = PrivateMediaStore.Item(
+            id = "valid-preview-test-item",
+            displayName = "private-test.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = expectedHash,
+            createdAt = 4L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            val preview = store.decryptAndVerifyToCache(
+                item,
+                cacheDirectory,
+                VaultMediaCipherSession.legacy(decrypt)
+            )
+
+            assertTrue("verified preview must exist", preview.isFile)
+            assertArrayEquals("preview bytes must exactly match original plaintext",
+                plaintext, preview.readBytes())
+            assertFalse("partial preview must not remain",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertTrue("encrypted source must remain untouched", encryptedFile.isFile)
+            assertArrayEquals("encrypted source bytes must remain unchanged",
+                ciphertext, encryptedFile.readBytes())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun plaintextHashMismatchIsRejectedAndTemporaryPlaintextIsDeleted() {
