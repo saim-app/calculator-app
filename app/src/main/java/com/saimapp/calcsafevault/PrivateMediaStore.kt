@@ -245,6 +245,7 @@ internal class PrivateMediaStore(context: Context) {
         val verified = File(cacheDir, "vault-preview-" + item.id)
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val activePreview = VaultPreviewCacheCleaner.markPreviewActive(item.id)
         try {
             FileInputStream(item.encryptedFile).use { input ->
                 FileOutputStream(partial).use { output ->
@@ -294,6 +295,7 @@ internal class PrivateMediaStore(context: Context) {
             throw error
         } finally {
             buffer.fill(0)
+            activePreview.close()
         }
     }
 
