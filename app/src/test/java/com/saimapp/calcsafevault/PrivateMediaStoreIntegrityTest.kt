@@ -468,4 +468,66 @@ class PrivateMediaStoreIntegrityTest {
         }
     }
 
+
+    @Test
+    fun previewLeaseIsReleasedWhenCacheFileCannotBeCreated() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-preview-cache-write-failure").toFile()
+        val encryptedFile = File(directory, "encrypted.bin")
+        val cachePath = File(directory, "cache").apply { writeText("not a directory") }
+        val key = SecretKeySpec(ByteArray(32) { (it + 29).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 12).toByte() }
+        val plaintext = "dummy preview lease cleanup test".toByteArray()
+        val ciphertext = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+            doFinal(plaintext)
+        }
+        encryptedFile.writeBytes(ciphertext)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "123e4567-e89b-12d3-a456-426614174006",
+            displayName = "dummy.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(plaintext).joinToString("") { "%02x".format(it) },
+            createdAt = 9L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            org.junit.Assert.assertThrows(Exception::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cachePath,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            assertTrue("encrypted source must remain unchanged", encryptedFile.isFile)
+            assertArrayEquals(ciphertext, encryptedFile.readBytes())
+
+            // If finally did not release the lease, cleanup would incorrectly preserve this file.
+            assertTrue(cachePath.delete())
+            assertTrue(cachePath.mkdir())
+            val stale = File(cachePath, "vault-preview-${item.id}.partial")
+                .apply { writeText("dummy stale plaintext") }
+            assertTrue(stale.isFile)
+            assertTrue(
+                "failed preview operation must release its active lease",
+                VaultPreviewCacheCleaner.removeStalePreviews(cachePath) == 1
+            )
+            assertFalse(stale.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
