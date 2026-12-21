@@ -366,7 +366,7 @@ class PrivateMediaStoreIntegrityTest {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         }
         val item = PrivateMediaStore.Item(
-            id = "gcm-tag-failure-test-item",
+            id = "123e4567-e89b-12d3-a456-426614174005",
             displayName = "private-test.bin",
             mimeType = "application/octet-stream",
             iv = iv,
@@ -397,6 +397,17 @@ class PrivateMediaStoreIntegrityTest {
                 encryptedFile.isFile)
             assertTrue("encrypted source bytes must remain unchanged",
                 encryptedFile.readBytes().contentEquals(ciphertextAndTag))
+
+            // The failed decrypt must release its active-preview lease in finally.
+            val stalePartial = File(
+                cacheDirectory, "vault-preview-${item.id}.partial"
+            ).apply { writeText("failed operation residue") }
+            val stalePreview = File(
+                cacheDirectory, "vault-preview-${item.id}"
+            ).apply { writeText("failed operation residue") }
+            assertEquals(2, VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory))
+            assertFalse(stalePartial.exists())
+            assertFalse(stalePreview.exists())
         } finally {
             directory.deleteRecursively()
         }
