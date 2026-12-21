@@ -76,6 +76,61 @@ class PrivateMediaStoreIntegrityTest {
 
 
     @Test
+    fun mismatchedCipherIvIsRejectedBeforeAnyPreviewFileIsCreated() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-iv-mismatch").toFile()
+        val encryptedFile = File(directory, "encrypted-source.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 51).toByte() }, "AES")
+        val savedIv = ByteArray(12) { (it + 3).toByte() }
+        val wrongIv = ByteArray(12) { (it + 19).toByte() }
+        val plaintext = "dummy media for IV mismatch validation".toByteArray()
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, savedIv))
+        }
+        val ciphertext = encrypt.doFinal(plaintext)
+        encryptedFile.writeBytes(ciphertext)
+        val decryptWithWrongIv = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrongIv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "iv-mismatch-test-item",
+            displayName = "dummy.bin",
+            mimeType = "application/octet-stream",
+            iv = savedIv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(plaintext).joinToString("") { "%02x".format(it) },
+            createdAt = 6L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decryptWithWrongIv)
+                )
+            }
+
+            assertFalse("partial preview must not be created for a mismatched IV",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertFalse("verified preview must not be created for a mismatched IV",
+                File(cacheDirectory, "vault-preview-${item.id}").exists())
+            assertTrue("encrypted source must remain untouched", encryptedFile.isFile)
+            assertArrayEquals("encrypted source bytes must remain unchanged",
+                ciphertext, encryptedFile.readBytes())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun previewFinalizationFailureDeletesPartialButPreservesEncryptedSource() {
         val context: Context = RuntimeEnvironment.getApplication()
         val store = PrivateMediaStore(context)
