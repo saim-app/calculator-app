@@ -192,7 +192,7 @@ class MainActivity : FragmentActivity() {
      * Remove only files created by this app's temporary preview routine.
      */
     private fun removeStalePlaintextPreviews() {
-        VaultPreviewCacheCleaner.removeStalePreviews(cacheDir)
+        VaultPreviewCacheStartup.prepare(cacheDir)
     }
 
     /** Authenticate the Vault, then build verified thumbnails for both current and legacy encrypted images. */
