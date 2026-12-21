@@ -74,6 +74,64 @@ class PrivateMediaStoreIntegrityTest {
         }
     }
 
+
+    @Test
+    fun previewFinalizationFailureDeletesPartialButPreservesEncryptedSource() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-preview-finalize-failure").toFile()
+        val encryptedFile = File(directory, "valid-media.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 41).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 13).toByte() }
+        val plaintext = ByteArray(12_000) { ((it * 11) % 251).toByte() }
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val ciphertext = encrypt.doFinal(plaintext)
+        encryptedFile.writeBytes(ciphertext)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "preview-finalize-failure-item",
+            displayName = "private-test.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(plaintext).joinToString("") { "%02x".format(it) },
+            createdAt = 5L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+        val verifiedPath = File(cacheDirectory, "vault-preview-${item.id}")
+        assertTrue(verifiedPath.mkdir())
+        val marker = File(verifiedPath, "keep.txt").apply { writeText("existing cache entry") }
+
+        try {
+            org.junit.Assert.assertThrows(Exception::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            assertFalse("partial plaintext must be removed after finalization failure",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertTrue("pre-existing non-empty target directory must not be removed",
+                marker.isFile)
+            assertTrue("encrypted source must remain untouched", encryptedFile.isFile)
+            assertArrayEquals("encrypted source bytes must remain unchanged",
+                ciphertext, encryptedFile.readBytes())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun plaintextHashMismatchIsRejectedAndTemporaryPlaintextIsDeleted() {
         val context: Context = RuntimeEnvironment.getApplication()
