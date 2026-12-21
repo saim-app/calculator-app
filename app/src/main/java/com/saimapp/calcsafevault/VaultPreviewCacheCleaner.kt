@@ -37,8 +37,13 @@ internal object VaultPreviewCacheCleaner {
         cacheDirectory.listFiles()?.forEach { file ->
             val match = previewName.matchEntire(file.name) ?: return@forEach
             val id = match.groupValues[1]
-            val active = synchronized(activePreviewIds) { activePreviewIds.containsKey(id) }
-            if (!active && file.isFile && file.delete()) removed++
+            // Keep the active check and deletion in the same critical section.
+            // Otherwise a decrypt could acquire its lease between the check and delete.
+            synchronized(activePreviewIds) {
+                if (!activePreviewIds.containsKey(id) && file.isFile && file.delete()) {
+                    removed++
+                }
+            }
         }
         return removed
     }
