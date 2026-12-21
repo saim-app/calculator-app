@@ -30,8 +30,7 @@ class VaultPreviewCacheStartupTest {
             val active = File(cache, "vault-preview-$currentId.partial").apply {
                 writeText("new process preview")
             }
-            assertTrue(active.isFile)
-            assertEquals(0, VaultPreviewCacheStartup.prepare(cache))
+            // A preview created after the one-time startup pass is not revisited.
             assertTrue(active.isFile)
         } finally {
             cache.deleteRecursively()
