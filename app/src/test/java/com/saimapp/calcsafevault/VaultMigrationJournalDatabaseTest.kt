@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -38,6 +39,50 @@ class VaultMigrationJournalDatabaseTest {
         database?.close()
         database = null
         context.deleteDatabase(DATABASE_NAME)
+    }
+
+    @Test
+    fun failedIndexInsertDeletesEncryptedFileAndPreservesExistingRecord() {
+        val db = requireNotNull(database)
+        db.save("existing-media", "existing-encrypted-metadata", "existing.bin", 1234L)
+
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-index-commit").toFile()
+        val destination = java.io.File(directory, "new-media.bin")
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 4 }, "AES")
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        }
+
+        try {
+            assertThrows(android.database.sqlite.SQLiteConstraintException::class.java) {
+                PrivateMediaStore.commitEncryptedImport(
+                    destination,
+                    encrypt = {
+                        PrivateMediaStore.encryptToFile(
+                            java.io.ByteArrayInputStream("temporary test media".toByteArray()),
+                            destination,
+                            cipher
+                        ) { }
+                    },
+                    saveIndex = { hash ->
+                        // Force a real SQLite primary-key failure after encryption succeeds.
+                        db.save("existing-media", hash, destination.name, 5678L)
+                    }
+                )
+            }
+
+            assertTrue(
+                "encrypted file must be removed when SQLite index commit fails",
+                !destination.exists()
+            )
+            val records = db.readAll()
+            assertEquals(1, records.size)
+            assertEquals("existing-media", records.single().id)
+            assertEquals("existing-encrypted-metadata", records.single().metadataBlob)
+            assertEquals("existing.bin", records.single().encryptedFileName)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
