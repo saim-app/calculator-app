@@ -544,7 +544,7 @@ class PrivateMediaStoreIntegrityTest {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         }
         val item = PrivateMediaStore.Item(
-            id = "missing-source-preview-test",
+            id = java.util.UUID.randomUUID().toString(),
             displayName = "missing-source.bin",
             mimeType = "application/octet-stream",
             iv = iv,
