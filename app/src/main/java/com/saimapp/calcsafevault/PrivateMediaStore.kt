@@ -244,23 +244,33 @@ internal class PrivateMediaStore(context: Context) {
         val partial = File(cacheDir, "vault-preview-" + item.id + ".partial")
         val verified = File(cacheDir, "vault-preview-" + item.id)
         val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         try {
             FileInputStream(item.encryptedFile).use { input ->
                 FileOutputStream(partial).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         val plainChunk = cipher.update(buffer, 0, count)
-                        if (plainChunk != null && plainChunk.isNotEmpty()) {
-                            digest.update(plainChunk)
-                            output.write(plainChunk)
+                        if (plainChunk != null) {
+                            try {
+                                if (plainChunk.isNotEmpty()) {
+                                    digest.update(plainChunk)
+                                    output.write(plainChunk)
+                                }
+                            } finally {
+                                plainChunk.fill(0)
+                            }
                         }
                     }
                     val finalChunk = cipher.doFinal()
-                    if (finalChunk.isNotEmpty()) {
-                        digest.update(finalChunk)
-                        output.write(finalChunk)
+                    try {
+                        if (finalChunk.isNotEmpty()) {
+                            digest.update(finalChunk)
+                            output.write(finalChunk)
+                        }
+                    } finally {
+                        finalChunk.fill(0)
                     }
                     output.fd.sync()
                 }
@@ -280,6 +290,8 @@ internal class PrivateMediaStore(context: Context) {
             partial.delete()
             verified.delete()
             throw error
+        } finally {
+            buffer.fill(0)
         }
     }
 
