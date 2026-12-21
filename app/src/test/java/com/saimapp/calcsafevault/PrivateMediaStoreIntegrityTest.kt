@@ -236,6 +236,62 @@ class PrivateMediaStoreIntegrityTest {
     }
 
     @Test
+    fun hashMismatchPreservesPreviouslyVerifiedPreview() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-preserve-old-preview").toFile()
+        val encryptedFile = File(directory, "ciphertext.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 61).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 7).toByte() }
+        val plaintext = "new preview content with a deliberately wrong stored hash".toByteArray()
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val ciphertext = encrypt.doFinal(plaintext)
+        encryptedFile.writeBytes(ciphertext)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "preserve-existing-preview-item",
+            displayName = "dummy.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = "00".repeat(32),
+            createdAt = 7L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+        val previousPreview = File(cacheDirectory, "vault-preview-${item.id}")
+        val previousBytes = "previous verified preview must survive".toByteArray()
+        previousPreview.writeBytes(previousBytes)
+
+        try {
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            assertTrue("previous verified preview must remain available", previousPreview.isFile)
+            assertArrayEquals("previous preview bytes must remain unchanged",
+                previousBytes, previousPreview.readBytes())
+            assertFalse("failed new preview partial must be removed",
+                File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertArrayEquals("encrypted source must remain unchanged",
+                ciphertext, encryptedFile.readBytes())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun tamperedCiphertextIsRejectedAndTemporaryPlaintextIsDeleted() {
         val context: Context = RuntimeEnvironment.getApplication()
         val store = PrivateMediaStore(context)
