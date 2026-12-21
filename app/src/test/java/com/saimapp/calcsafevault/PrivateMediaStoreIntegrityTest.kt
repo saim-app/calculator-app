@@ -235,6 +235,7 @@ class PrivateMediaStoreIntegrityTest {
         }
     }
 
+    // Regression: failed new verification must not erase a previously valid cached preview.
     @Test
     fun hashMismatchPreservesPreviouslyVerifiedPreview() {
         val context: Context = RuntimeEnvironment.getApplication()
