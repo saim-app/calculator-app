@@ -19,6 +19,54 @@ import org.robolectric.annotation.Config
 class PrivateMediaStoreIntegrityTest {
 
     @Test
+    fun plaintextHashMismatchIsRejectedAndTemporaryPlaintextIsDeleted() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-hash-mismatch").toFile()
+        val encryptedFile = File(directory, "valid-ciphertext.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 8).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 4).toByte() }
+        val plaintext = "valid GCM but deliberately incorrect saved hash".toByteArray()
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        encryptedFile.writeBytes(encrypt.doFinal(plaintext))
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "hash-mismatch-test-item",
+            displayName = "test.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = "00".repeat(32),
+            createdAt = 2L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            assertFalse(File(cacheDirectory, "vault-preview-${item.id}.partial").exists())
+            assertFalse(File(cacheDirectory, "vault-preview-${item.id}").exists())
+            assertTrue("valid encrypted source should remain untouched", encryptedFile.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun tamperedCiphertextIsRejectedAndTemporaryPlaintextIsDeleted() {
         val context: Context = RuntimeEnvironment.getApplication()
         val store = PrivateMediaStore(context)
