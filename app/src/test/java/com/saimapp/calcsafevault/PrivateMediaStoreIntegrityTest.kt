@@ -530,4 +530,54 @@ class PrivateMediaStoreIntegrityTest {
         }
     }
 
+
+    @Test
+    fun previewLeaseIsReleasedWhenEncryptedSourceCannotBeOpened() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = PrivateMediaStore(context)
+        val directory = Files.createTempDirectory("calcsafe-missing-source").toFile()
+        val encryptedFile = File(directory, "missing-encrypted-source.bin")
+        val cacheDirectory = File(directory, "cache").apply { mkdirs() }
+        val key = SecretKeySpec(ByteArray(32) { (it + 73).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 17).toByte() }
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val item = PrivateMediaStore.Item(
+            id = "missing-source-preview-test",
+            displayName = "missing-source.bin",
+            mimeType = "application/octet-stream",
+            iv = iv,
+            mediaFormatVersion = VaultMediaFormat.LEGACY_FORMAT_VERSION,
+            encryptedFile = encryptedFile,
+            sha256 = "00".repeat(32),
+            createdAt = 8L,
+            sourceMediaUri = null,
+            integrityVerified = false,
+            sourceHidden = false
+        )
+
+        try {
+            org.junit.Assert.assertThrows(Exception::class.java) {
+                store.decryptAndVerifyToCache(
+                    item,
+                    cacheDirectory,
+                    VaultMediaCipherSession.legacy(decrypt)
+                )
+            }
+
+            val stalePreview = File(cacheDirectory, "vault-preview-${item.id}.partial")
+                .apply { writeText("dummy stale preview") }
+            assertTrue("test stale preview must exist", stalePreview.isFile)
+            assertTrue(
+                "failed source open must release the active preview lease",
+                VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory) == 1
+            )
+            assertFalse("stale plaintext preview must be removed", stalePreview.exists())
+            assertFalse("missing encrypted source must not be created", encryptedFile.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
