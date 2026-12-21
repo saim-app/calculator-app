@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.IOException
+import java.io.InputStream
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -80,6 +82,50 @@ class VaultMigrationJournalDatabaseTest {
             assertEquals("existing-media", records.single().id)
             assertEquals("existing-encrypted-metadata", records.single().metadataBlob)
             assertEquals("existing.bin", records.single().encryptedFileName)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sourceReadFailureDoesNotCreateVaultIndexRecord() {
+        val db = requireNotNull(database)
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-source-failure").toFile()
+        val destination = java.io.File(directory, "partial-media.bin")
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        }
+        var indexSaveAttempted = false
+        val brokenSource = object : InputStream() {
+            private var emitted = false
+            override fun read(): Int {
+                if (!emitted) {
+                    emitted = true
+                    return 0x41
+                }
+                throw IOException("simulated source read failure")
+            }
+        }
+
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                PrivateMediaStore.commitEncryptedImport(
+                    destination,
+                    encrypt = {
+                        PrivateMediaStore.encryptToFile(brokenSource, destination, cipher) { }
+                    },
+                    saveIndex = { hash ->
+                        indexSaveAttempted = true
+                        db.save("failed-media", hash, destination.name, 6789L)
+                    }
+                )
+            }
+
+            assertEquals("simulated source read failure", failure.message)
+            assertTrue("index must not be written after source read failure", !indexSaveAttempted)
+            assertTrue("partial encrypted file must be deleted", !destination.exists())
+            assertTrue("failed import must leave the Vault index empty", db.readAll().isEmpty())
         } finally {
             directory.deleteRecursively()
         }
