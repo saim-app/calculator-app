@@ -405,7 +405,7 @@ class PrivateMediaStoreIntegrityTest {
             val stalePreview = File(
                 cacheDirectory, "vault-preview-${item.id}"
             ).apply { writeText("failed operation residue") }
-            assertEquals(2, VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory))
+            org.junit.Assert.assertEquals(2, VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory))
             assertFalse(stalePartial.exists())
             assertFalse(stalePreview.exists())
         } finally {
