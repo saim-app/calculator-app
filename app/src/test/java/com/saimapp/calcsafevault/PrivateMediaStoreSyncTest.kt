@@ -63,6 +63,42 @@ class PrivateMediaStoreSyncTest {
     }
 
     @Test
+    fun sourceReadFailureDeletesPartiallyEncryptedFile() {
+        val key = SecretKeySpec(ByteArray(32) { 9 }, "AES")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key)
+        }
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-read-cleanup").toFile()
+        val destination = java.io.File(directory, "partial.bin")
+        val failure = IOException("simulated source read failure")
+        val source = object : java.io.InputStream() {
+            private var sentChunk = false
+
+            override fun read(): Int = -1
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (sentChunk) throw failure
+                sentChunk = true
+                val chunk = "first plaintext chunk".toByteArray()
+                val count = minOf(length, chunk.size)
+                System.arraycopy(chunk, 0, buffer, offset, count)
+                return count
+            }
+        }
+
+        try {
+            val error = org.junit.Assert.assertThrows(IOException::class.java) {
+                PrivateMediaStore.encryptToFile(source, destination, cipher) { }
+            }
+
+            assertEquals(failure.message, error.message)
+            assertTrue("partially encrypted file must be deleted", !destination.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun syncFailureIsPropagatedWhenCipherOutputCloses() {
         val key = SecretKeySpec(ByteArray(32), "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
