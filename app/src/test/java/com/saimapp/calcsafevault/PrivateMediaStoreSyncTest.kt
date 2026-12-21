@@ -37,6 +37,39 @@ class PrivateMediaStoreSyncTest {
     }
 
     @Test
+    fun encryptedFileHashMatchesPlaintextAndGcmRoundTrip() {
+        val key = SecretKeySpec(ByteArray(32) { (it + 3).toByte() }, "AES")
+        val iv = ByteArray(12) { (it + 11).toByte() }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        }
+        val plaintext = "CalcSafe SHA-256 integrity verification".toByteArray()
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-hash-roundtrip").toFile()
+        val destination = java.io.File(directory, "verified.bin")
+
+        try {
+            val storedHash = PrivateMediaStore.encryptToFile(
+                java.io.ByteArrayInputStream(plaintext),
+                destination,
+                cipher
+            ) { }
+
+            val expectedHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(plaintext)
+                .joinToString("") { "%02x".format(it) }
+            assertEquals("stored hash must represent original plaintext", expectedHash, storedHash)
+
+            val decrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            }
+            val recovered = decrypt.doFinal(destination.readBytes())
+            assertArrayEquals("decrypted bytes must match original plaintext", plaintext, recovered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun syncFailureDeletesIncompleteEncryptedFile() {
         val key = SecretKeySpec(ByteArray(32) { 7 }, "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
