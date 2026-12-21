@@ -1,6 +1,7 @@
 package com.saimapp.calcsafevault
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Removes only this app's UUID-named plaintext preview files after process restart.
@@ -11,7 +12,10 @@ internal object VaultPreviewCacheCleaner {
     private val activePreviewIds = mutableMapOf<String, Int>()
 
     internal class ActivePreview internal constructor(private val id: String) : AutoCloseable {
+        private val closed = AtomicBoolean(false)
+
         override fun close() {
+            if (!closed.compareAndSet(false, true)) return
             synchronized(activePreviewIds) {
                 val count = activePreviewIds[id] ?: return
                 if (count <= 1) activePreviewIds.remove(id) else activePreviewIds[id] = count - 1
