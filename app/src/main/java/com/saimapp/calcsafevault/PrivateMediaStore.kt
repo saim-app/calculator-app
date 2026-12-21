@@ -283,12 +283,14 @@ internal class PrivateMediaStore(context: Context) {
                 )
             ) error("The decrypted file did not match its saved integrity hash")
 
-            if (verified.exists() && !verified.delete()) error("Could not replace previous preview")
+            // Rename the completed file over the old cache entry in one filesystem operation.
+            // Never delete the previous verified preview before the replacement is ready.
             if (!partial.renameTo(verified)) error("Could not finalize verified preview")
             return verified
         } catch (error: Exception) {
+            // Only this attempt's temporary plaintext belongs to the failing operation.
+            // A previous verified preview must remain untouched.
             partial.delete()
-            verified.delete()
             throw error
         } finally {
             buffer.fill(0)
