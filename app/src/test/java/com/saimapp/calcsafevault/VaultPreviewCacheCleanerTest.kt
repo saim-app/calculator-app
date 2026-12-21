@@ -41,4 +41,49 @@ class VaultPreviewCacheCleanerTest {
             parent.deleteRecursively()
         }
     }
+    @Test
+    fun cleanupPreservesActivePreviewAndRemovesItAfterLeaseCloses() {
+        val cache = Files.createTempDirectory("calcsafe-active-preview").toFile()
+        val id = "123e4567-e89b-12d3-a456-426614174001"
+        val partial = java.io.File(cache, "vault-preview-$id.partial").apply { writeText("active plaintext") }
+        val complete = java.io.File(cache, "vault-preview-$id").apply { writeText("active preview") }
+        val lease = VaultPreviewCacheCleaner.markPreviewActive(id)
+        try {
+            assertEquals(0, VaultPreviewCacheCleaner.removeStalePreviews(cache))
+            assertTrue(partial.isFile)
+            assertTrue(complete.isFile)
+        } finally {
+            lease.close()
+        }
+        try {
+            assertEquals(2, VaultPreviewCacheCleaner.removeStalePreviews(cache))
+            assertFalse(partial.exists())
+            assertFalse(complete.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nestedActivePreviewLeasesRemainProtectedUntilLastClose() {
+        val cache = Files.createTempDirectory("calcsafe-nested-preview").toFile()
+        val id = "123e4567-e89b-12d3-a456-426614174002"
+        val preview = java.io.File(cache, "vault-preview-$id").apply { writeText("active") }
+        val first = VaultPreviewCacheCleaner.markPreviewActive(id)
+        val second = VaultPreviewCacheCleaner.markPreviewActive(id)
+        try {
+            first.close()
+            assertEquals(0, VaultPreviewCacheCleaner.removeStalePreviews(cache))
+            assertTrue(preview.isFile)
+        } finally {
+            second.close()
+        }
+        try {
+            assertEquals(1, VaultPreviewCacheCleaner.removeStalePreviews(cache))
+            assertFalse(preview.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
 }
