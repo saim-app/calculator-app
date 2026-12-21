@@ -1,7 +1,6 @@
 package com.saimapp.calcsafevault
 
 import java.io.File
-import java.util.Collections
 
 /**
  * Removes only this app's UUID-named plaintext preview files after process restart.
@@ -9,17 +8,22 @@ import java.util.Collections
  */
 internal object VaultPreviewCacheCleaner {
     private val previewName = Regex("^vault-preview-([0-9a-fA-F-]{36})(?:\\.partial)?$")
-    private val activePreviewIds = Collections.synchronizedSet(mutableSetOf<String>())
+    private val activePreviewIds = mutableMapOf<String, Int>()
 
     internal class ActivePreview internal constructor(private val id: String) : AutoCloseable {
         override fun close() {
-            activePreviewIds.remove(id)
+            synchronized(activePreviewIds) {
+                val count = activePreviewIds[id] ?: return
+                if (count <= 1) activePreviewIds.remove(id) else activePreviewIds[id] = count - 1
+            }
         }
     }
 
-    /** Marks an in-progress decrypt/write so startup cleanup cannot remove its files. */
+    /** Marks an in-progress decrypt/write so cleanup cannot remove its files. */
     fun markPreviewActive(id: String): ActivePreview {
-        activePreviewIds.add(id)
+        synchronized(activePreviewIds) {
+            activePreviewIds[id] = (activePreviewIds[id] ?: 0) + 1
+        }
         return ActivePreview(id)
     }
 
@@ -29,7 +33,8 @@ internal object VaultPreviewCacheCleaner {
         cacheDirectory.listFiles()?.forEach { file ->
             val match = previewName.matchEntire(file.name) ?: return@forEach
             val id = match.groupValues[1]
-            if (!activePreviewIds.contains(id) && file.isFile && file.delete()) removed++
+            val active = synchronized(activePreviewIds) { activePreviewIds.containsKey(id) }
+            if (!active && file.isFile && file.delete()) removed++
         }
         return removed
     }
