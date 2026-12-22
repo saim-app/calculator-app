@@ -101,6 +101,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // Document picker is separate from the visual-media picker; selected bytes
+    // are streamed directly into the same encrypted import pipeline.
+    private val openDocuments = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            selectedUris = uris
+            authenticateForImport()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -146,6 +157,22 @@ class MainActivity : FragmentActivity() {
             setOnClickListener { openFiles.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
         }
 
+        val importDocumentsButton = Button(this).apply {
+            text = "Choose documents or PDF files"
+            setOnClickListener {
+                openDocuments.launch(arrayOf(
+                    "application/pdf",
+                    "text/plain",
+                    "application/msword",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/vnd.ms-excel",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.ms-powerpoint",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                ))
+            }
+        }
+
         val galleryButton = Button(this).apply {
             text = "OPEN COMBINED PRIVATE GALLERY"
             textSize = 16f
@@ -175,6 +202,7 @@ class MainActivity : FragmentActivity() {
             addView(galleryHeading)
             addView(galleryLayout)
             addView(importButton)
+            addView(importDocumentsButton)
             addView(savedHeading)
             addView(savedItemsLayout)
             addView(previewImage)
