@@ -1062,28 +1062,53 @@ class MainActivity : FragmentActivity() {
     }
 
 
-    /** Render one verified PDF page and keep navigation within the document bounds. */
+    /** Render one verified PDF page with a bounded bitmap and deterministic cleanup. */
     private fun renderPdfPage(pageIndex: Int) {
         val renderer = previewPdfRenderer ?: return
         if (pageIndex !in 0 until renderer.pageCount) return
+
+        var renderedBitmap: Bitmap? = null
+        var installed = false
         try {
             renderer.openPage(pageIndex).use { page ->
-                val scale = minOf(1f, 2048f / maxOf(page.width, page.height).toFloat())
+                val longestSide = maxOf(page.width, page.height)
+                check(longestSide > 0) { "This PDF page has invalid dimensions" }
+                // Bound each rendered page to at most 2048 pixels on its longest side.
+                // This keeps the ARGB_8888 allocation near or below 16 MiB.
+                val scale = minOf(1f, 2048f / longestSide.toFloat())
                 val width = (page.width * scale).toInt().coerceAtLeast(1)
                 val height = (page.height * scale).toInt().coerceAtLeast(1)
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                previewBitmap?.let { if (!it.isRecycled) it.recycle() }
-                previewBitmap = bitmap
-                previewImage.setImageBitmap(bitmap)
-                previewImage.visibility = View.VISIBLE
+                renderedBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                page.render(
+                    renderedBitmap!!,
+                    null,
+                    null,
+                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                )
             }
+
+            val nextBitmap = renderedBitmap ?: error("PDF page bitmap was not created")
+            val previousBitmap = previewBitmap
+            previewImage.setImageBitmap(nextBitmap)
+            previewBitmap = nextBitmap
+            installed = true
+            if (previousBitmap != null && previousBitmap !== nextBitmap && !previousBitmap.isRecycled) {
+                previousBitmap.recycle()
+            }
+
+            previewImage.visibility = View.VISIBLE
             previewPdfPageIndex = pageIndex
             pdfPreviousButton.isEnabled = pageIndex > 0
             pdfNextButton.isEnabled = pageIndex < renderer.pageCount - 1
             statusText.text = "PDF page ${pageIndex + 1} of ${renderer.pageCount}. Encrypted Vault copy remains safe."
+        } catch (error: OutOfMemoryError) {
+            statusText.text = "Not enough memory to display this PDF page. The encrypted Vault copy remains safe."
         } catch (error: Exception) {
             statusText.text = "Could not display this PDF page: ${error.message ?: "unknown error"}"
+        } finally {
+            if (!installed) {
+                renderedBitmap?.let { if (!it.isRecycled) it.recycle() }
+            }
         }
     }
 
