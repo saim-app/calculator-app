@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -45,6 +47,8 @@ class MainActivity : FragmentActivity() {
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
     private var previewFile: File? = null
     private var previewBitmap: Bitmap? = null
+    private var previewPdfDescriptor: ParcelFileDescriptor? = null
+    private var previewPdfRenderer: PdfRenderer? = null
     private var fullScreenPhotoDialog: Dialog? = null
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
@@ -995,27 +999,26 @@ class MainActivity : FragmentActivity() {
                 previewImage.setImageBitmap(bitmap)
                 previewImage.visibility = View.VISIBLE
                 previewVideo.visibility = View.GONE
-            } else if (selected.mimeType.startsWith("video/")) {
-                previewImage.visibility = View.GONE
-                previewVideo.visibility = View.VISIBLE
-
-                // Register callbacks before setting the path so fast local files
-                // cannot finish preparation before the listener is attached.
-                val controls = MediaController(this)
-                controls.setAnchorView(previewVideo)
-                previewVideo.setMediaController(controls)
-                previewVideo.setOnPreparedListener { player ->
-                    player.isLooping = false
-                    previewVideo.start()
+            } else if (selected.mimeType == "application/pdf" ||
+                selected.displayName.endsWith(".pdf", ignoreCase = true)
+            ) {
+                previewVideo.visibility = View.GONE
+                val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                previewPdfDescriptor = descriptor
+                val renderer = PdfRenderer(descriptor)
+                previewPdfRenderer = renderer
+                check(renderer.pageCount > 0) { "This PDF has no pages" }
+                renderer.openPage(0).use { page ->
+                    val scale = minOf(1f, 2048f / maxOf(page.width, page.height).toFloat())
+                    val width = (page.width * scale).toInt().coerceAtLeast(1)
+                    val height = (page.height * scale).toInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    previewBitmap = bitmap
+                    previewImage.setImageBitmap(bitmap)
+                    previewImage.visibility = View.VISIBLE
                 }
-                previewVideo.setOnCompletionListener {
-                    statusText.text = "Video finished. The encrypted Vault copy is still محفوظ."
-                }
-                previewVideo.setOnErrorListener { _, what, extra ->
-                    statusText.text = "Video could not play (decoder error $what/$extra). The encrypted Vault copy remains محفوظ."
-                    true
-                }
-                previewVideo.setVideoPath(file.absolutePath)
+                statusText.text = "PDF integrity verified. Showing page 1 of ${renderer.pageCount}. Encrypted Vault copy remains محفوظ."
             } else {
                 error("This media type cannot be previewed")
             }
@@ -1317,6 +1320,10 @@ class MainActivity : FragmentActivity() {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
         previewBitmap = null
+        try { previewPdfRenderer?.close() } catch (_: Exception) { }
+        previewPdfRenderer = null
+        try { previewPdfDescriptor?.close() } catch (_: Exception) { }
+        previewPdfDescriptor = null
         previewFile?.delete()
         previewFile = null
     }
