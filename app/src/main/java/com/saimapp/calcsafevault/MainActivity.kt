@@ -999,6 +999,24 @@ class MainActivity : FragmentActivity() {
                 previewImage.setImageBitmap(bitmap)
                 previewImage.visibility = View.VISIBLE
                 previewVideo.visibility = View.GONE
+            } else if (selected.mimeType.startsWith("video/")) {
+                previewImage.visibility = View.GONE
+                previewVideo.visibility = View.VISIBLE
+                val controls = MediaController(this)
+                controls.setAnchorView(previewVideo)
+                previewVideo.setMediaController(controls)
+                previewVideo.setOnPreparedListener { player ->
+                    player.isLooping = false
+                    previewVideo.start()
+                }
+                previewVideo.setOnCompletionListener {
+                    statusText.text = "Video finished. The encrypted Vault copy remains safe."
+                }
+                previewVideo.setOnErrorListener { _, what, extra ->
+                    statusText.text = "Video could not play (decoder error $what/$extra). The encrypted Vault copy remains safe."
+                    true
+                }
+                previewVideo.setVideoPath(file.absolutePath)
             } else if (selected.mimeType == "application/pdf" ||
                 selected.displayName.endsWith(".pdf", ignoreCase = true)
             ) {
