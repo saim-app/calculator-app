@@ -36,4 +36,32 @@ class VaultPreviewCacheStartupTest {
             cache.deleteRecursively()
         }
     }
+
+    @Test
+    fun startupPreparationPreservesActivePreviewUntilItsLeaseIsReleased() {
+        val cache = Files.createTempDirectory("calcsafe-preview-active-startup").toFile()
+        val activeId = "123e4567-e89b-12d3-a456-426614174005"
+        val partial = File(cache, "vault-preview-$activeId.partial").apply {
+            writeText("active partial preview")
+        }
+        val complete = File(cache, "vault-preview-$activeId").apply {
+            writeText("active verified preview")
+        }
+        val lease = VaultPreviewCacheCleaner.markPreviewActive(activeId)
+
+        try {
+            assertEquals(0, VaultPreviewCacheStartup.prepare(cache))
+            assertTrue("active partial preview must be preserved", partial.isFile)
+            assertTrue("active verified preview must be preserved", complete.isFile)
+
+            lease.close()
+
+            assertEquals(2, VaultPreviewCacheStartup.prepare(cache))
+            assertFalse("partial preview must be removed after lease release", partial.exists())
+            assertFalse("verified preview must be removed after lease release", complete.exists())
+        } finally {
+            lease.close()
+            cache.deleteRecursively()
+        }
+    }
 }
