@@ -42,6 +42,7 @@ class MainActivity : FragmentActivity() {
     private val galleryThumbnails = linkedMapOf<String, Bitmap>()
     private lateinit var previewImage: ImageView
     private lateinit var previewVideo: VideoView
+    private lateinit var videoPlayButton: Button
     private lateinit var privateMediaStore: PrivateMediaStore
     private var selectedUris: List<Uri> = emptyList()
     private var pendingPreviewItem: PrivateMediaStore.Item? = null
@@ -158,6 +159,19 @@ class MainActivity : FragmentActivity() {
         previewVideo = VideoView(this).apply {
             visibility = View.GONE
         }
+        videoPlayButton = Button(this).apply {
+            text = "PLAY VIDEO"
+            visibility = View.GONE
+            setOnClickListener {
+                if (previewVideo.isPlaying) {
+                    previewVideo.pause()
+                    text = "RESUME VIDEO"
+                } else {
+                    previewVideo.start()
+                    text = "PAUSE VIDEO"
+                }
+            }
+        }
 
         val importButton = Button(this).apply {
             text = "Choose multiple photos or videos"
@@ -228,6 +242,7 @@ class MainActivity : FragmentActivity() {
             addView(previewImage)
             addView(pdfPreviousButton)
             addView(pdfNextButton)
+            addView(videoPlayButton)
             addView(previewVideo)
         }
         val scrollView = ScrollView(this).apply {
@@ -1020,6 +1035,8 @@ class MainActivity : FragmentActivity() {
             } else if (selected.mimeType.startsWith("video/")) {
                 previewImage.visibility = View.GONE
                 previewVideo.visibility = View.VISIBLE
+                videoPlayButton.visibility = View.VISIBLE
+                videoPlayButton.text = "PLAY VIDEO"
                 val controls = MediaController(this)
                 controls.setAnchorView(previewVideo)
                 previewVideo.setMediaController(controls)
