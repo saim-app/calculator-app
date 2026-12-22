@@ -49,6 +49,9 @@ class MainActivity : FragmentActivity() {
     private var previewBitmap: Bitmap? = null
     private var previewPdfDescriptor: ParcelFileDescriptor? = null
     private var previewPdfRenderer: PdfRenderer? = null
+    private var previewPdfPageIndex = 0
+    private lateinit var pdfPreviousButton: Button
+    private lateinit var pdfNextButton: Button
     private var fullScreenPhotoDialog: Dialog? = null
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
@@ -198,6 +201,19 @@ class MainActivity : FragmentActivity() {
             setPadding(8, 18, 8, 8)
         }
 
+        pdfPreviousButton = Button(this).apply {
+            text = "Previous PDF page"
+            isEnabled = false
+            visibility = View.GONE
+            setOnClickListener { renderPdfPage(previewPdfPageIndex - 1) }
+        }
+        pdfNextButton = Button(this).apply {
+            text = "Next PDF page"
+            isEnabled = false
+            visibility = View.GONE
+            setOnClickListener { renderPdfPage(previewPdfPageIndex + 1) }
+        }
+
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
@@ -210,6 +226,8 @@ class MainActivity : FragmentActivity() {
             addView(savedHeading)
             addView(savedItemsLayout)
             addView(previewImage)
+            addView(pdfPreviousButton)
+            addView(pdfNextButton)
             addView(previewVideo)
         }
         val scrollView = ScrollView(this).apply {
@@ -1026,25 +1044,46 @@ class MainActivity : FragmentActivity() {
                 val renderer = PdfRenderer(descriptor)
                 previewPdfRenderer = renderer
                 check(renderer.pageCount > 0) { "This PDF has no pages" }
-                renderer.openPage(0).use { page ->
-                    val scale = minOf(1f, 2048f / maxOf(page.width, page.height).toFloat())
-                    val width = (page.width * scale).toInt().coerceAtLeast(1)
-                    val height = (page.height * scale).toInt().coerceAtLeast(1)
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    previewBitmap = bitmap
-                    previewImage.setImageBitmap(bitmap)
-                    previewImage.visibility = View.VISIBLE
-                }
-                statusText.text = "PDF integrity verified. Showing page 1 of ${renderer.pageCount}. Encrypted Vault copy remains محفوظ."
+                previewPdfPageIndex = 0
+                pdfPreviousButton.visibility = View.VISIBLE
+                pdfNextButton.visibility = View.VISIBLE
+                renderPdfPage(0)
             } else {
                 error("This media type cannot be previewed")
             }
-            statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
+            if (previewPdfRenderer == null) {
+                statusText.text = "Integrity check passed. Temporary decrypted preview is open. Original remains in Gallery."
+            }
             refreshSavedItems()
         } catch (error: Exception) {
             clearPreview()
             statusText.text = "Preview failed or integrity check did not pass.\\n${error.message}"
+        }
+    }
+
+
+    /** Render one verified PDF page and keep navigation within the document bounds. */
+    private fun renderPdfPage(pageIndex: Int) {
+        val renderer = previewPdfRenderer ?: return
+        if (pageIndex !in 0 until renderer.pageCount) return
+        try {
+            renderer.openPage(pageIndex).use { page ->
+                val scale = minOf(1f, 2048f / maxOf(page.width, page.height).toFloat())
+                val width = (page.width * scale).toInt().coerceAtLeast(1)
+                val height = (page.height * scale).toInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+                previewBitmap = bitmap
+                previewImage.setImageBitmap(bitmap)
+                previewImage.visibility = View.VISIBLE
+            }
+            previewPdfPageIndex = pageIndex
+            pdfPreviousButton.isEnabled = pageIndex > 0
+            pdfNextButton.isEnabled = pageIndex < renderer.pageCount - 1
+            statusText.text = "PDF page ${pageIndex + 1} of ${renderer.pageCount}. Encrypted Vault copy remains safe."
+        } catch (error: Exception) {
+            statusText.text = "Could not display this PDF page: ${error.message ?: "unknown error"}"
         }
     }
 
@@ -1340,6 +1379,15 @@ class MainActivity : FragmentActivity() {
         previewBitmap = null
         try { previewPdfRenderer?.close() } catch (_: Exception) { }
         previewPdfRenderer = null
+        previewPdfPageIndex = 0
+        if (::pdfPreviousButton.isInitialized) {
+            pdfPreviousButton.visibility = View.GONE
+            pdfPreviousButton.isEnabled = false
+        }
+        if (::pdfNextButton.isInitialized) {
+            pdfNextButton.visibility = View.GONE
+            pdfNextButton.isEnabled = false
+        }
         try { previewPdfDescriptor?.close() } catch (_: Exception) { }
         previewPdfDescriptor = null
         previewFile?.delete()
