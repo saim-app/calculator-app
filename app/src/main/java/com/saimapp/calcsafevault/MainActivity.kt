@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.MediaController
 import android.widget.GridLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -969,8 +970,24 @@ class MainActivity : FragmentActivity() {
             } else if (selected.mimeType.startsWith("video/")) {
                 previewImage.visibility = View.GONE
                 previewVideo.visibility = View.VISIBLE
+
+                // Register callbacks before setting the path so fast local files
+                // cannot finish preparation before the listener is attached.
+                val controls = MediaController(this)
+                controls.setAnchorView(previewVideo)
+                previewVideo.setMediaController(controls)
+                previewVideo.setOnPreparedListener { player ->
+                    player.isLooping = false
+                    previewVideo.start()
+                }
+                previewVideo.setOnCompletionListener {
+                    statusText.text = "Video finished. The encrypted Vault copy is still محفوظ."
+                }
+                previewVideo.setOnErrorListener { _, what, extra ->
+                    statusText.text = "Video could not play (decoder error $what/$extra). The encrypted Vault copy remains محفوظ."
+                    true
+                }
                 previewVideo.setVideoPath(file.absolutePath)
-                previewVideo.setOnPreparedListener { it.start() }
             } else {
                 error("This media type cannot be previewed")
             }
