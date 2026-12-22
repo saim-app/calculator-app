@@ -16,6 +16,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Install test builds alongside the existing app without touching its data.
+            applicationIdSuffix = ".test"
+        }
         release {
             isMinifyEnabled = false
         }
