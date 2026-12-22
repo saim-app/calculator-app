@@ -580,8 +580,8 @@ class PrivateMediaStoreIntegrityTest {
                 .apply { writeText("dummy stale preview") }
             assertTrue("test stale preview must exist", stalePreview.isFile)
             assertTrue(
-                "failed source open must release the active preview lease",
-                VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory) == 1
+                "failed source open must release the active preview lease and clean both stale previews",
+                VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory) == 2
             )
             assertFalse("stale plaintext preview must be removed", stalePreview.exists())
             assertFalse("missing encrypted source must not be created", encryptedFile.exists())
