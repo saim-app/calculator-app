@@ -584,6 +584,7 @@ class PrivateMediaStoreIntegrityTest {
                 VaultPreviewCacheCleaner.removeStalePreviews(cacheDirectory) == 2
             )
             assertFalse("stale plaintext preview must be removed", stalePreview.exists())
+            assertFalse("previous preview must be removed by stale-cache cleanup after the failed operation ends", previousPreview.exists())
             assertFalse("missing encrypted source must not be created", encryptedFile.exists())
         } finally {
             directory.deleteRecursively()
