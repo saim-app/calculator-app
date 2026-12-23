@@ -151,7 +151,6 @@ class PrivateMediaStoreSyncTest {
         assertTrue(attempted.get())
         assertEquals(expected.message, error.message)
     }
-}
 
     @Test
     fun indexCommitFailureDeletesEncryptedImportAndPropagatesFailure() {
@@ -176,4 +175,4 @@ class PrivateMediaStoreSyncTest {
             directory.deleteRecursively()
         }
     }
-
+}
