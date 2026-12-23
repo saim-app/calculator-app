@@ -152,3 +152,28 @@ class PrivateMediaStoreSyncTest {
         assertEquals(expected.message, error.message)
     }
 }
+
+    @Test
+    fun indexCommitFailureDeletesEncryptedImportAndPropagatesFailure() {
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-index-commit-cleanup").toFile()
+        val destination = java.io.File(directory, "encrypted-import.bin")
+        val encryptedBytes = "dummy encrypted test bytes".toByteArray()
+        destination.writeBytes(encryptedBytes)
+        val failure = IOException("simulated index commit failure")
+
+        try {
+            val error = org.junit.Assert.assertThrows(IOException::class.java) {
+                PrivateMediaStore.commitEncryptedImport(
+                    destination = destination,
+                    encrypt = { "test-plaintext-hash" },
+                    saveIndex = { throw failure }
+                )
+            }
+
+            assertEquals("original index failure must be propagated", failure.message, error.message)
+            assertTrue("encrypted file must be deleted when index commit fails", !destination.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
