@@ -457,7 +457,10 @@ class MainActivity : FragmentActivity() {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     setImageBitmap(thumbnail)
                     contentDescription = "Open ${item.displayName} full screen"
-                    setOnClickListener { showFullScreenPhoto(thumbnail) }
+                    setOnClickListener {
+                        pendingPreviewItem = item
+                        authenticateForPreview()
+                    }
                 }
                 tile.addView(image)
             } else {
