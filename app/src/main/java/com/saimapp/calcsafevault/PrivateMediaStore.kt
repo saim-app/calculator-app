@@ -102,7 +102,7 @@ internal class PrivateMediaStore(context: Context) {
             try {
                 val hash = encrypt()
                 return hash to saveIndex(hash)
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) {
                 if (destination.exists() && !destination.delete()) {
                     failure.addSuppressed(IOException("Could not delete encrypted file after index commit failure"))
                 }
