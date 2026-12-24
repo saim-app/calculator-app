@@ -324,7 +324,10 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             },
-            onCancelled = { message -> statusText.text = "Private Gallery locked: $message" }
+            onCancelled = { message ->
+                if (!foregroundWorkGuard.isCurrent(workToken)) return@authenticateWithMasterKey
+                statusText.text = "Private Gallery locked: $message"
+            }
         )
     }
 
