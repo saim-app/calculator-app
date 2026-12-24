@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
     private val unlockExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // Prevent backgrounded gallery/preview workers from publishing stale UI results.
     private val foregroundWorkGuard = ForegroundWorkGuard()
 
     private val restoreMediaRequest = registerForActivityResult(
