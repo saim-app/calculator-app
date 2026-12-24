@@ -363,7 +363,7 @@ class MainActivity : FragmentActivity() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
             failures.add("${item.displayName}: strong fingerprint authentication is unavailable")
-            finishPrivateGallery(allItems, loaded, failures)
+            finishPrivateGallery(allItems, loaded, failures, workToken)
             return
         }
         val cipher = try {
@@ -391,7 +391,7 @@ class MainActivity : FragmentActivity() {
                     val authorizedCipher = result.cryptoObject?.cipher
                     if (authorizedCipher == null) {
                         failures.add("${item.displayName}: biometric authentication did not provide a secure cipher")
-                        authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures)
+                        authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures, workToken)
                         return
                     }
                     unlockExecutor.execute {
@@ -431,6 +431,10 @@ class MainActivity : FragmentActivity() {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) {
+                        loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+                        return
+                    }
                     failures.add("${item.displayName}: fingerprint step stopped ($errString)")
                     finishPrivateGallery(allItems, loaded, failures, workToken)
                 }
