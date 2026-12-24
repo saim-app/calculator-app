@@ -1445,17 +1445,28 @@ class MainActivity : FragmentActivity() {
     private fun clearPreview() {
         fullScreenPhotoDialog?.dismiss()
         fullScreenPhotoDialog = null
-        try { previewVideo.stopPlayback() } catch (_: Exception) { }
-        previewVideo.visibility = View.GONE
-        previewImage.setImageDrawable(null)
-        previewImage.visibility = View.GONE
+
+        if (::previewVideo.isInitialized) {
+            try { previewVideo.stopPlayback() } catch (_: Exception) { }
+            previewVideo.visibility = View.GONE
+        }
+        if (::videoPlayButton.isInitialized) {
+            videoPlayButton.visibility = View.GONE
+        }
+        if (::previewImage.isInitialized) {
+            previewImage.setImageDrawable(null)
+            previewImage.visibility = View.GONE
+        }
+
         previewBitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
         }
         previewBitmap = null
+
         try { previewPdfRenderer?.close() } catch (_: Exception) { }
         previewPdfRenderer = null
         previewPdfPageIndex = 0
+
         if (::pdfPreviousButton.isInitialized) {
             pdfPreviousButton.visibility = View.GONE
             pdfPreviousButton.isEnabled = false
@@ -1464,8 +1475,10 @@ class MainActivity : FragmentActivity() {
             pdfNextButton.visibility = View.GONE
             pdfNextButton.isEnabled = false
         }
+
         try { previewPdfDescriptor?.close() } catch (_: Exception) { }
         previewPdfDescriptor = null
+
         previewFile?.delete()
         previewFile = null
     }
