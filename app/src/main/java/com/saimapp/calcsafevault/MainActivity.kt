@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
     private var pendingHideItem: PrivateMediaStore.Item? = null
     private var pendingRestoreItem: PrivateMediaStore.Item? = null
     private val unlockExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val foregroundWorkGuard = ForegroundWorkGuard()
 
     private val restoreMediaRequest = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -263,6 +264,8 @@ class MainActivity : FragmentActivity() {
 
     /** Authenticate the Vault, then build verified thumbnails for both current and legacy encrypted images. */
     private fun authenticateForGallery() {
+        val workToken = foregroundWorkGuard.capture()
+        if (!foregroundWorkGuard.isCurrent(workToken)) return
         val items = privateMediaStore.listItems()
         if (items.isEmpty()) {
             statusText.text = "No saved Vault items yet."
@@ -272,6 +275,7 @@ class MainActivity : FragmentActivity() {
         authenticateWithMasterKey(
             "Unlock to view all saved Vault items together",
             onAuthenticated = { masterKey ->
+                if (!foregroundWorkGuard.isCurrent(workToken)) return@authenticateWithMasterKey
                 val keyCopy = masterKey.clone()
                 statusText.text = "Unlocking and verifying private gallery items..."
                 unlockExecutor.execute {
@@ -282,6 +286,7 @@ class MainActivity : FragmentActivity() {
                             it.mediaFormatVersion == VaultMediaFormat.VMK_FORMAT_VERSION &&
                                 it.mimeType.startsWith("image/")
                         }.forEach { item ->
+                            if (!foregroundWorkGuard.isCurrent(workToken)) return@forEach
                             var temp: File? = null
                             try {
                                 val cipher = VaultMediaCipherFactory.createDecryptCipher(
@@ -292,7 +297,8 @@ class MainActivity : FragmentActivity() {
                                 )
                                 privateMediaStore.markIntegrityVerified(item)
                                 val bitmap = createGalleryThumbnail(temp)
-                                loaded[item.id] = bitmap
+                                if (foregroundWorkGuard.isCurrent(workToken)) loaded[item.id] = bitmap
+                                else if (!bitmap.isRecycled) bitmap.recycle()
                             } catch (error: Exception) {
                                 failures.add("${item.displayName}: ${error.message ?: "Verification failed"}")
                             } finally {
@@ -303,7 +309,7 @@ class MainActivity : FragmentActivity() {
                         keyCopy.fill(0)
                     }
                     runOnUiThread {
-                        if (isFinishing || isDestroyed) {
+                        if (isFinishing || isDestroyed || !foregroundWorkGuard.isCurrent(workToken)) {
                             loaded.values.forEach { if (!it.isRecycled) it.recycle() }
                             return@runOnUiThread
                         }
@@ -312,7 +318,7 @@ class MainActivity : FragmentActivity() {
                                 it.mimeType.startsWith("image/")
                         }
                         authenticateLegacyGalleryThumbnails(
-                            items, legacyImages, 0, loaded, failures
+                            items, legacyImages, 0, loaded, failures, workToken
                         )
                     }
                 }
@@ -342,10 +348,15 @@ class MainActivity : FragmentActivity() {
         legacyImages: List<PrivateMediaStore.Item>,
         index: Int,
         loaded: LinkedHashMap<String, Bitmap>,
-        failures: MutableList<String>
+        failures: MutableList<String>,
+        workToken: Long
     ) {
-        if (index >= legacyImages.size || isFinishing || isDestroyed) {
-            finishPrivateGallery(allItems, loaded, failures)
+        if (!foregroundWorkGuard.isCurrent(workToken) || isFinishing || isDestroyed) {
+            loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+            return
+        }
+        if (index >= legacyImages.size) {
+            finishPrivateGallery(allItems, loaded, failures, workToken)
             return
         }
         val item = legacyImages[index]
@@ -359,7 +370,7 @@ class MainActivity : FragmentActivity() {
             VaultKeyManager.createDecryptCipher(item.iv)
         } catch (error: Exception) {
             failures.add("${item.displayName}: ${error.message ?: "Could not prepare decryption"}")
-            authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures)
+            authenticateLegacyGalleryThumbnails(allItems, legacyImages, index + 1, loaded, failures, workToken)
             return
         }
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
@@ -373,6 +384,10 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) {
+                        loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+                        return
+                    }
                     val authorizedCipher = result.cryptoObject?.cipher
                     if (authorizedCipher == null) {
                         failures.add("${item.displayName}: biometric authentication did not provide a secure cipher")
@@ -388,21 +403,25 @@ class MainActivity : FragmentActivity() {
                             privateMediaStore.markIntegrityVerified(item)
                             val bitmap = createGalleryThumbnail(temp)
                             runOnUiThread {
-                                if (isFinishing || isDestroyed) {
+                                if (isFinishing || isDestroyed || !foregroundWorkGuard.isCurrent(workToken)) {
                                     if (!bitmap.isRecycled) bitmap.recycle()
                                     loaded.values.forEach { if (!it.isRecycled) it.recycle() }
                                     return@runOnUiThread
                                 }
                                 loaded[item.id] = bitmap
                                 authenticateLegacyGalleryThumbnails(
-                                    allItems, legacyImages, index + 1, loaded, failures
+                                    allItems, legacyImages, index + 1, loaded, failures, workToken
                                 )
                             }
                         } catch (error: Exception) {
                             runOnUiThread {
+                                if (!foregroundWorkGuard.isCurrent(workToken)) {
+                                    loaded.values.forEach { if (!it.isRecycled) it.recycle() }
+                                    return@runOnUiThread
+                                }
                                 failures.add("${item.displayName}: ${error.message ?: "Verification failed"}")
                                 authenticateLegacyGalleryThumbnails(
-                                    allItems, legacyImages, index + 1, loaded, failures
+                                    allItems, legacyImages, index + 1, loaded, failures, workToken
                                 )
                             }
                         } finally {
@@ -413,7 +432,7 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     failures.add("${item.displayName}: fingerprint step stopped ($errString)")
-                    finishPrivateGallery(allItems, loaded, failures)
+                    finishPrivateGallery(allItems, loaded, failures, workToken)
                 }
 
                 override fun onAuthenticationFailed() {
@@ -427,9 +446,10 @@ class MainActivity : FragmentActivity() {
     private fun finishPrivateGallery(
         items: List<PrivateMediaStore.Item>,
         loaded: LinkedHashMap<String, Bitmap>,
-        failures: List<String>
+        failures: List<String>,
+        workToken: Long
     ) {
-        if (isFinishing || isDestroyed) {
+        if (isFinishing || isDestroyed || !foregroundWorkGuard.isCurrent(workToken)) {
             loaded.values.forEach { if (!it.isRecycled) it.recycle() }
             return
         }
@@ -1133,11 +1153,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForPreview() {
+        val workToken = foregroundWorkGuard.capture()
+        if (!foregroundWorkGuard.isCurrent(workToken)) return
         val item = pendingPreviewItem ?: return
         if (item.mediaFormatVersion == VaultMediaFormat.VMK_FORMAT_VERSION) {
             authenticateWithMasterKey(
                 "Authenticate to decrypt and verify this file",
                 onAuthenticated = { masterKey ->
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return@authenticateWithMasterKey
                     pendingPreviewItem = null
                     try {
                         val cipher = VaultMediaCipherFactory.createDecryptCipher(
@@ -1150,6 +1173,7 @@ class MainActivity : FragmentActivity() {
                     }
                 },
                 onCancelled = { message ->
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return@authenticateWithMasterKey
                     pendingPreviewItem = null
                     statusText.text = "Preview cancelled: $message"
                 }
@@ -1182,6 +1206,7 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return
                     pendingPreviewItem = null
                     val authorizedCipher = result.cryptoObject?.cipher
                     if (authorizedCipher == null) {
@@ -1191,6 +1216,7 @@ class MainActivity : FragmentActivity() {
                     showVerifiedPreview(item, VaultMediaCipherSession.legacy(authorizedCipher))
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return
                     pendingPreviewItem = null
                     statusText.text = "Preview cancelled: $errString"
                 }
@@ -1439,7 +1465,13 @@ class MainActivity : FragmentActivity() {
         previewFile = null
     }
 
+    override fun onStart() {
+        super.onStart()
+        foregroundWorkGuard.onStart()
+    }
+
     override fun onStop() {
+        foregroundWorkGuard.onStop()
         clearPreview()
         clearGalleryThumbnails()
         super.onStop()
