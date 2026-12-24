@@ -441,6 +441,7 @@ class MainActivity : FragmentActivity() {
                 }
 
                 override fun onAuthenticationFailed() {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return
                     statusText.text = "Fingerprint not recognized. Try again for this older photo."
                 }
             }
@@ -1226,6 +1227,7 @@ class MainActivity : FragmentActivity() {
                     statusText.text = "Preview cancelled: $errString"
                 }
                 override fun onAuthenticationFailed() {
+                    if (!foregroundWorkGuard.isCurrent(workToken)) return
                     statusText.text = "Biometric not recognized. Try again."
                 }
             }
