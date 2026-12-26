@@ -96,6 +96,29 @@ class PrivateMediaStoreSyncTest {
     }
 
     @Test
+    fun indexCommitErrorAlsoDeletesEncryptedImport() {
+        val directory = java.nio.file.Files.createTempDirectory("calcsafe-index-error-cleanup").toFile()
+        val destination = java.io.File(directory, "encrypted-import.bin")
+        destination.writeBytes("dummy encrypted test bytes".toByteArray())
+        val failure = AssertionError("simulated fatal index commit error")
+
+        try {
+            val error = org.junit.Assert.assertThrows(AssertionError::class.java) {
+                PrivateMediaStore.commitEncryptedImport(
+                    destination = destination,
+                    encrypt = { "test-plaintext-hash" },
+                    saveIndex = { throw failure }
+                )
+            }
+
+            assertEquals(failure.message, error.message)
+            assertTrue("encrypted file must be deleted after any index commit throwable", !destination.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun sourceReadFailureDeletesPartiallyEncryptedFile() {
         val key = SecretKeySpec(ByteArray(32) { 9 }, "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
