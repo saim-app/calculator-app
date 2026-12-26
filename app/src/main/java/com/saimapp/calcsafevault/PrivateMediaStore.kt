@@ -288,11 +288,17 @@ internal class PrivateMediaStore(context: Context) {
             // Never delete the previous verified preview before the replacement is ready.
             if (!partial.renameTo(verified)) error("Could not finalize verified preview")
             return verified
-        } catch (error: Exception) {
+        } catch (failure: Throwable) {
             // Only this attempt's temporary plaintext belongs to the failing operation.
             // A previous verified preview must remain untouched.
-            partial.delete()
-            throw error
+            try {
+                if (partial.exists() && !partial.delete()) {
+                    throw IOException("Could not delete partial plaintext preview after verification failure")
+                }
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
         } finally {
             buffer.fill(0)
             activePreview.close()
