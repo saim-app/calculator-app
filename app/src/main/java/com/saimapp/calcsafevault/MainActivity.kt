@@ -24,6 +24,7 @@ import android.widget.GridLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
+import android.util.Log
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -260,7 +261,17 @@ class MainActivity : FragmentActivity() {
      * Remove only files created by this app's temporary preview routine.
      */
     private fun removeStalePlaintextPreviews() {
-        VaultPreviewCacheStartup.prepare(cacheDir)
+        var failedDeletes = 0
+        val removed = VaultPreviewCacheStartup.prepare(cacheDir) {
+            failedDeletes++
+        }
+        if (failedDeletes > 0) {
+            Log.w(
+                "CalcSafeVault",
+                "Could not remove $failedDeletes stale preview cache file(s); they will be retried on next startup."
+            )
+        }
+        Log.d("CalcSafeVault", "Removed $removed stale preview cache file(s) at startup.")
     }
 
     /** Authenticate the Vault, then build verified thumbnails for both current and legacy encrypted images. */
