@@ -31,6 +31,35 @@ class VaultPreviewCacheCleanerTest {
     }
 
     @Test
+    fun failedDeletionIsReportedAndFileCanBeRemovedOnNextAttempt() {
+        val cache = Files.createTempDirectory("calcsafe-preview-delete-failure").toFile()
+        val id = "123e4567-e89b-12d3-a456-426614174006"
+        val blocked = java.io.File(cache, "vault-preview-$id.partial").apply {
+            writeText("stale plaintext")
+        }
+        val unrelated = java.io.File(cache, "keep.bin").apply { writeText("keep") }
+        val failures = mutableListOf<String>()
+
+        try {
+            val removed = VaultPreviewCacheCleaner.removeStalePreviews(
+                cache,
+                deleteFile = { false },
+                onDeleteFailure = { failures.add(it.name) }
+            )
+            assertEquals(0, removed)
+            assertEquals(listOf(blocked.name), failures)
+            assertTrue("failed deletion must leave the file for retry", blocked.isFile)
+            assertTrue("unrelated cache file must remain untouched", unrelated.isFile)
+
+            assertEquals(1, VaultPreviewCacheCleaner.removeStalePreviews(cache))
+            assertFalse("stale preview should be removed on retry", blocked.exists())
+            assertTrue(unrelated.isFile)
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cleanupIsSafeWhenCacheDirectoryDoesNotExist() {
         val parent = Files.createTempDirectory("calcsafe-missing-cache").toFile()
         val missing = java.io.File(parent, "missing-cache")
