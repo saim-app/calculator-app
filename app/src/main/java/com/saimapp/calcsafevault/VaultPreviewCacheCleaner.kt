@@ -32,7 +32,11 @@ internal object VaultPreviewCacheCleaner {
     }
 
     /** Returns the number of stale preview files successfully removed. */
-    fun removeStalePreviews(cacheDirectory: File): Int {
+    fun removeStalePreviews(
+        cacheDirectory: File,
+        deleteFile: (File) -> Boolean = { it.delete() },
+        onDeleteFailure: (File) -> Unit = {}
+    ): Int {
         var removed = 0
         cacheDirectory.listFiles()?.forEach { file ->
             val match = previewName.matchEntire(file.name) ?: return@forEach
@@ -40,8 +44,8 @@ internal object VaultPreviewCacheCleaner {
             // Keep the active check and deletion in the same critical section.
             // Otherwise a decrypt could acquire its lease between the check and delete.
             synchronized(activePreviewIds) {
-                if (!activePreviewIds.containsKey(id) && file.isFile && file.delete()) {
-                    removed++
+                if (!activePreviewIds.containsKey(id) && file.isFile) {
+                    if (deleteFile(file)) removed++ else onDeleteFailure(file)
                 }
             }
         }
